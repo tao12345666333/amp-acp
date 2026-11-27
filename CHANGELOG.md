@@ -8,6 +8,7 @@
 - Stop sending `--model` on continued turns. Amp rejects it on `threads continue` with "The --model flag is not enabled for your account". With a model selected, this broke each Orb turn after the first, and local turns that start a new CLI process, such as after `session/load` or a permission change.
 - Reject **Model** and **Reasoning Effort** changes while the first prompt is still creating the thread. Only changes after Amp reported the thread ID were rejected, so a change made during that window was accepted while the running turn kept the previous selection, leaving the session state and its saved mapping permanently out of step with the thread.
 - Keep the persisted reasoning effort on `session/load` and `session/resume` when the current model discovery reports a shorter effort list for the model. amp-acp narrowed the saved value to `auto` and then persisted the narrowed value, losing the original choice.
+- Prebuilt binary: Orb turns no longer run the `@ampcode/cli` in the opened project's `node_modules`, which may be old. They use the Amp CLI from `AMP_CLI_PATH` or `PATH`. The binary also no longer copies Amp's native binary into that project's `node_modules`.
 
 ### Changed
 

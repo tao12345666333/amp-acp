@@ -6,6 +6,8 @@
 
 - ACP v2 bridge: `session/resume` with `replayFrom: { "type": "start" }` replays the full thread history, like v1 `session/load`.
 - ACP v2 bridge: register `session/delete` and advertise `capabilities.session.delete`.
+- Serve the ACP `session/archive`, `session/unarchive`, and `session/set_title` methods on ACP v1 and the v2 bridge, and advertise the `archive` and `title` session capabilities. Archive maps to `amp threads archive [--unarchive]`. Set title maps to `amp threads rename`, or to `--title` when Amp has not created the thread yet. On the v2 bridge, archiving a live session waits for the cancelled turn's final updates, like `session/close`.
+- `session/list` takes the `archived` filter (`exclude` by default, `include`, `only`) and reports `archived` on every session.
 
 ### Fixed
 
@@ -15,6 +17,10 @@
 - ACP v2 bridge: `session/resume` rejects unsupported `replayFrom` cursors with `-32602`, and always sends a `running` or `idle` `state_update` before responding.
 - ACP v2 bridge: content chunks always carry a `messageId`; when Amp's stream or a legacy exported message omits one, the bridge generates a stable id per message so strict v2 clients such as Lody keep the chunks.
 - Resuming a session with a running or queued turn keeps the live session, so cancel and close still reach the turn.
+
+### Changed
+
+- The `amp-acp/thread/set-archived` extension still works. It now also records the archive state, so archived sessions leave the default `session/list`.
 
 ## 0.14.0 - 2026-12-25
 

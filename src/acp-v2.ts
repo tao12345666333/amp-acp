@@ -149,6 +149,9 @@ export class AcpV2Adapter {
       .onRequest(AGENT_METHODS.session_close, ({ params }) => this.closeSession(params))
       .onRequest(AGENT_METHODS.session_delete, ({ params }) => this.deleteSession(params))
       .onRequest(AGENT_METHODS.session_list, ({ params }) => this.inner.listSessions(params))
+      .onRequest(AGENT_METHODS.session_archive, ({ params }) => this.archiveSession(params))
+      .onRequest(AGENT_METHODS.session_unarchive, ({ params }) => this.inner.unarchiveSession(params))
+      .onRequest(AGENT_METHODS.session_set_title, ({ params }) => this.inner.setSessionTitle(params))
       .onRequest(AGENT_METHODS.session_set_config_option, ({ params }) => this.setConfigOption(params))
       .onRequest(AGENT_METHODS.session_prompt, ({ params }) => this.prompt(params))
       .onNotification(AGENT_METHODS.session_cancel, ({ params }) => this.cancel(params));
@@ -192,6 +195,8 @@ export class AcpV2Adapter {
             stdio: {},
           },
           delete: {},
+          archive: {},
+          title: {},
         },
       },
       authMethods: response.authMethods?.flatMap((method) => {
@@ -273,6 +278,11 @@ export class AcpV2Adapter {
 
   private async deleteSession(request: v2.DeleteSessionRequest): Promise<void> {
     await this.afterTurns(request.sessionId, () => this.inner.deleteSession({ sessionId: request.sessionId }));
+  }
+
+  /** Archiving a live session closes it, so it waits for the cancelled turns like close. */
+  private async archiveSession(request: v2.ArchiveSessionRequest): Promise<v2.ArchiveSessionResponse> {
+    return this.afterTurns(request.sessionId, () => this.inner.archiveSession(request));
   }
 
   private async afterTurns<T>(sessionId: string, stop: () => Promise<T>): Promise<T> {

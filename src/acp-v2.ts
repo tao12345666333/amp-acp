@@ -2,6 +2,8 @@ import {
   AGENT_METHODS,
   CLIENT_METHODS,
   PROTOCOL_VERSION,
+  ReplayFrom,
+  RequestError,
   type AgentApp,
   type AgentConnection,
   agent,
@@ -27,6 +29,7 @@ const PACKAGE_VERSION: string = packageJson.version;
 const PLAN_ID = 'amp-plan';
 /** Listed while idle so the client keeps the session open for work Amp starts itself. */
 const WATCH_BACKGROUND = [{ type: 'amp_thread_watch' }];
+const INTERNAL_ERROR = -32603;
 
 function toAcpV2ConfigOptions(
   options: NewSessionResponse['configOptions'],
@@ -126,14 +129,16 @@ export class AcpV2Adapter {
   private connection?: AgentConnection;
   private readonly inner: AmpAcpAgent;
   private readonly inflightBySession = new Map<string, number>();
+  /** Turns not yet reported idle. Each promise settles after its final state update. */
+  private readonly turnsBySession = new Map<string, Set<Promise<void>>>();
   private readonly live = process.env.AMP_ACP_LIVE_FOLLOW === '1' ? new LiveFollow() : undefined;
 
-  constructor() {
+  constructor(createAgent: (client: AcpClient) => AmpAcpAgent = (client) => new AmpAcpAgent(client)) {
     const fakeClient: AcpClient = {
       sessionUpdate: (notification) => this.sendV1Notification(notification),
       notify: async () => {},
     };
-    this.inner = new AmpAcpAgent(fakeClient);
+    this.inner = createAgent(fakeClient);
     this.app = agent()
       .onConnect((connection) => {
         this.connection = connection;
@@ -142,6 +147,7 @@ export class AcpV2Adapter {
       .onRequest(AGENT_METHODS.session_new, ({ params }) => this.newSession(params))
       .onRequest(AGENT_METHODS.session_resume, ({ params }) => this.resumeSession(params))
       .onRequest(AGENT_METHODS.session_close, ({ params }) => this.closeSession(params))
+      .onRequest(AGENT_METHODS.session_delete, ({ params }) => this.deleteSession(params))
       .onRequest(AGENT_METHODS.session_list, ({ params }) => this.inner.listSessions(params))
       .onRequest(AGENT_METHODS.session_set_config_option, ({ params }) => this.setConfigOption(params))
       .onRequest(AGENT_METHODS.session_prompt, ({ params }) => this.prompt(params))
@@ -185,6 +191,7 @@ export class AcpV2Adapter {
               : {}),
             stdio: {},
           },
+          delete: {},
         },
       },
       authMethods: response.authMethods?.flatMap((method) => {
@@ -217,11 +224,26 @@ export class AcpV2Adapter {
   }
 
   private async resumeSession(request: v2.ResumeSessionRequest): Promise<v2.ResumeSessionResponse> {
-    const session = await this.inner.resumeSession({
-      sessionId: request.sessionId,
-      cwd: request.cwd,
-      mcpServers: toV1McpServers(request.mcpServers),
-    });
+    const replayFrom = request.replayFrom ?? null;
+    if (replayFrom && !ReplayFrom.isStart(replayFrom)) {
+      throw RequestError.invalidParams(undefined, `Unsupported replayFrom cursor: ${JSON.stringify(replayFrom)}`);
+    }
+    const session = await this.inner.resumeSession(
+      {
+        sessionId: request.sessionId,
+        cwd: request.cwd,
+        mcpServers: toV1McpServers(request.mcpServers),
+      },
+      replayFrom
+        ? { replay: (notification) => this.sendUpdate(notification.sessionId, toAcpV2Update(notification.update)) }
+        : {},
+    );
+    // v2 requires a state snapshot before the resume response.
+    await this.sendUpdate(request.sessionId, {
+      sessionUpdate: 'state_update',
+      state: this.turnsBySession.has(request.sessionId) ? 'running' : 'idle',
+      ...this.background(request.sessionId),
+    } as v2.SessionUpdate);
     this.startFollowing(request.sessionId);
     return { configOptions: toAcpV2ConfigOptions(session.configOptions) };
   }
@@ -244,10 +266,22 @@ export class AcpV2Adapter {
     return this.live && this.inner.sessions.get(sessionId)?.threadId ? { background: WATCH_BACKGROUND } : {};
   }
 
+  /** v2 requires the cancelled turns' final updates before the close response. */
   private async closeSession(request: v2.CloseSessionRequest): Promise<void> {
-    await this.inner.closeSession({ sessionId: request.sessionId });
-    // After the cancelled turn settled, which would otherwise start following again.
-    this.live?.stop(request.sessionId);
+    await this.afterTurns(request.sessionId, () => this.inner.closeSession({ sessionId: request.sessionId }));
+  }
+
+  private async deleteSession(request: v2.DeleteSessionRequest): Promise<void> {
+    await this.afterTurns(request.sessionId, () => this.inner.deleteSession({ sessionId: request.sessionId }));
+  }
+
+  private async afterTurns<T>(sessionId: string, stop: () => Promise<T>): Promise<T> {
+    const turns = [...(this.turnsBySession.get(sessionId) ?? [])];
+    const result = await stop();
+    await Promise.all(turns);
+    // After the cancelled turns settled, which would otherwise start following again.
+    this.live?.stop(sessionId);
+    return result;
   }
 
   private async setConfigOption(
@@ -275,7 +309,7 @@ export class AcpV2Adapter {
     });
     await this.sendUpdate(request.sessionId, { sessionUpdate: 'state_update', state: 'running' });
 
-    void this.inner
+    const turn = this.inner
       .prompt({
         sessionId: request.sessionId,
         prompt: request.prompt as unknown as PromptRequest['prompt'],
@@ -284,21 +318,34 @@ export class AcpV2Adapter {
         (response) => this.finishTurn(request.sessionId, response.stopReason, response.usage),
         (error: unknown) => this.failTurn(request.sessionId, error),
       );
+    this.trackTurn(request.sessionId, turn);
 
     return { messageId };
+  }
+
+  private trackTurn(sessionId: string, turn: Promise<void>): void {
+    const turns = this.turnsBySession.get(sessionId) ?? new Set<Promise<void>>();
+    turns.add(turn);
+    this.turnsBySession.set(sessionId, turns);
+    void turn.finally(() => {
+      turns.delete(turn);
+      if (turns.size === 0 && this.turnsBySession.get(sessionId) === turns) {
+        this.turnsBySession.delete(sessionId);
+      }
+    });
   }
 
   private async cancel(request: v2.CancelSessionNotification): Promise<void> {
     await this.inner.cancel({ sessionId: request.sessionId } as CancelNotification);
   }
 
-  private finishTurn(
+  private async finishTurn(
     sessionId: string,
     stopReason: PromptResponse['stopReason'],
     usage: PromptResponse['usage'],
-  ): void {
+  ): Promise<void> {
     // SDK 1.9 narrows the v2 idle state union separately from the v1 stop reason.
-    void this.sendUpdate(sessionId, {
+    await this.sendUpdate(sessionId, {
       sessionUpdate: 'state_update',
       state: 'idle',
       stopReason,
@@ -307,21 +354,15 @@ export class AcpV2Adapter {
     } as v2.SessionUpdate).finally(() => this.releaseTurn(sessionId));
   }
 
-  private failTurn(sessionId: string, error: unknown): void {
+  private async failTurn(sessionId: string, error: unknown): Promise<void> {
     const message = error instanceof Error ? error.message : String(error);
-    void this.sendUpdate(sessionId, {
-      sessionUpdate: 'notice',
-      severity: 'error',
-      title: 'Amp request failed',
-      description: message,
-    }).finally(() => {
-      void this.sendUpdate(sessionId, {
-        sessionUpdate: 'state_update',
-        state: 'idle',
-        stopReason: 'refusal',
-        ...this.background(sessionId),
-      } as v2.SessionUpdate).finally(() => this.releaseTurn(sessionId));
-    });
+    await this.sendUpdate(sessionId, {
+      sessionUpdate: 'state_update',
+      state: 'idle',
+      stopReason: 'error',
+      error: { code: error instanceof RequestError ? error.code : INTERNAL_ERROR, message },
+      ...this.background(sessionId),
+    } as v2.SessionUpdate).finally(() => this.releaseTurn(sessionId));
   }
 
   private releaseTurn(sessionId: string): void {

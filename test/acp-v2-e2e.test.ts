@@ -294,7 +294,7 @@ describe('ACP v2 adapter', () => {
     }
   });
 
-  it('names a model Amp rejected at thread creation in the error notice', async () => {
+  it('names a model Amp rejected at thread creation in the turn error', async () => {
     const { process, send, waitFor } = startClient(path.join(fixtureDir, 'model-rejection-state'));
     try {
       send(1, 'initialize', { protocolVersion: 2, info: { name: 'v2-model-test', version: '0.0.0' }, capabilities: {} });
@@ -311,15 +311,20 @@ describe('ACP v2 adapter', () => {
       send(4, 'session/prompt', { sessionId, prompt: [{ type: 'text', text: 'hello' }] });
       expect(typeof (await waitFor((message) => message.id === 4)).result?.messageId).toBe('string');
 
-      const notice = await waitFor(
+      const idle = await waitFor(
         (message) =>
           message.method === 'session/update' &&
-          (message.params?.update as { sessionUpdate?: string }).sessionUpdate === 'notice',
+          (message.params?.update as { sessionUpdate?: string; state?: string }).sessionUpdate === 'state_update' &&
+          (message.params?.update as { state?: string }).state === 'idle',
       );
-      expect((notice.params?.update as { description?: string }).description).toBe(
-        `Internal error: Amp rejected the model "${model}". Choose another model.\n`
-          + `Amp CLI process exited with code 1: ${MODEL_REJECTION}`,
-      );
+      expect(idle.params?.update).toMatchObject({
+        stopReason: 'error',
+        error: {
+          code: -32603,
+          message: `Internal error: Amp rejected the model "${model}". Choose another model.\n`
+            + `Amp CLI process exited with code 1: ${MODEL_REJECTION}`,
+        },
+      });
     } finally {
       await stopProcess(process);
     }

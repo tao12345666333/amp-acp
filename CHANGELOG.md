@@ -15,6 +15,10 @@
 - Changing the model, the reasoning effort, or the agent mode once the thread exists returns an invalid-params error naming all three. Amp pins the model and effort at creation and keeps the thread's model even when `threads continue` receives another `--mode`.
 - Log a warning when `AMP_ACP_CONTINUE_LATEST` makes the first turn continue an existing thread, so a selected model or effort that Amp then ignores is not silently dropped.
 
+### Tests
+
+- Point `AMP_ACP_STATE_DIR` at a temporary directory for every `bun test` run (`test/preload.ts`, loaded by `bunfig.toml`). Unit and binary tests no longer leave session files in `~/.local/state/amp-acp`.
+
 ## 0.13.0 - 2026-11-15
 
 ### Changed

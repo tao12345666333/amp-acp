@@ -152,6 +152,11 @@ describe('durable session resume across adapter restarts', () => {
 
         await agent.request(methods.agent.session.setConfigOption, {
           sessionId,
+          configId: 'amp-model',
+          value: 'acme/fake-model',
+        });
+        await agent.request(methods.agent.session.setConfigOption, {
+          sessionId,
           configId: 'reasoning-effort',
           value: 'xhigh',
         });
@@ -193,6 +198,7 @@ describe('durable session resume across adapter restarts', () => {
       sessionId,
       threadId: THREAD_ID,
       mode: 'default',
+      model: 'acme/fake-model',
       effort: 'xhigh',
       executor: 'local',
       cwd: fixtureDir,
@@ -268,14 +274,17 @@ describe('durable session resume across adapter restarts', () => {
       (entry) => entry.argv[0] === 'threads' && entry.argv[1] === 'archive',
     );
 
-    // Turn 1 ran a fresh thread; turn 2 must continue the persisted thread.
+    // Turn 1 created the thread with model and effort; turn 2 continues it without them.
     expect(executions.length).toBe(2);
-    expect(executions[0]!.argv).not.toContain('continue');
+    const created = executions[0]!.argv;
+    expect(created).not.toContain('continue');
+    expect(created[created.indexOf('--model') + 1]).toBe('acme/fake-model');
+    expect(created[created.indexOf('--effort') + 1]).toBe('xhigh');
     expect(executions[1]!.argv.slice(0, 3)).toEqual(['threads', 'continue', THREAD_ID]);
     expect(executions[1]!.prompt).toBe('second turn');
-    const featuresIndex = executions[1]!.argv.indexOf('--features');
-    expect(featuresIndex).toBeGreaterThanOrEqual(0);
-    expect(executions[1]!.argv[featuresIndex + 1]).toBe('effort:xhigh');
+    expect(executions[1]!.argv).not.toContain('--model');
+    expect(executions[1]!.argv).not.toContain('--effort');
+    expect(executions[1]!.argv).not.toContain('--features');
     expect(archives.map((entry) => entry.argv)).toContainEqual([
       'threads',
       'archive',

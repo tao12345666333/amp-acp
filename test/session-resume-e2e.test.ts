@@ -46,8 +46,12 @@ if (argv[0] === 'threads' && argv[1] === 'archive') {
 }
 
 if (argv[0] === 'plugins' && argv[1] === 'show-agent-options') {
-  console.log('Models');
-  console.log('  acme/fake-model (Fake Model)');
+  console.log(JSON.stringify({
+    models: [
+      { id: 'acme/fake-model', displayName: 'Fake Model', capabilities: { efforts: ['low', 'medium', 'high', 'xhigh', 'max'] } },
+      { id: 'acme/narrow-model', displayName: 'Narrow Model', capabilities: { efforts: ['low', 'high'] } },
+    ],
+  }));
   process.exit(0);
 }
 

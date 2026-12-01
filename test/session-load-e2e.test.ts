@@ -72,11 +72,13 @@ if (argv[0] === 'threads' && argv[1] === 'export') {
 }
 
 if (argv[0] === 'plugins' && argv[1] === 'show-agent-options') {
-  console.log('Models');
-  console.log('  acme/fake-model (Fake Model)');
-  console.log('');
-  console.log('Built-in tools');
-  console.log('  create_file');
+  console.log(JSON.stringify({
+    models: [
+      { id: 'acme/fake-model', displayName: 'Fake Model', capabilities: { efforts: ['low', 'medium', 'high', 'xhigh', 'max'] } },
+      { id: 'acme/narrow-model', displayName: 'Narrow Model', capabilities: { efforts: ['low', 'high'] } },
+      { id: 'acme/bare-model', displayName: 'Bare Model' },
+    ],
+  }));
   process.exit(0);
 }
 
@@ -178,6 +180,20 @@ describe('session/load across adapter restarts', () => {
           mcpServers: [],
         });
         sessionId = session.sessionId;
+
+        // Per-model efforts come from the CLI JSON payload: auto plus the model's list.
+        const narrowed = await agent.request(methods.agent.session.setConfigOption, {
+          sessionId,
+          configId: 'amp-model',
+          value: 'acme/narrow-model',
+        });
+        const effortOptions = narrowed.configOptions?.find((option) => option.id === 'reasoning-effort');
+        expect(effortOptions?.options?.map((option) => option.value)).toEqual(['auto', 'low', 'high']);
+        await expect(agent.request(methods.agent.session.setConfigOption, {
+          sessionId,
+          configId: 'reasoning-effort',
+          value: 'max',
+        })).rejects.toThrow('Unsupported reasoning effort');
 
         await agent.request(methods.agent.session.setConfigOption, {
           sessionId,

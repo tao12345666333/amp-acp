@@ -704,7 +704,11 @@ export class AmpAcpAgent {
       ...(agentMode ? { agentMode } : {}),
       models,
       agentModes,
-      effort: mapping.effort && isReasoningEffort(mapping.effort) ? supportedEffort({ model, models }, mapping.effort) : 'auto',
+      // Keep the persisted effort as-is. It is never re-sent on a continued
+      // thread, and narrowing it against this process's discovery would
+      // silently lose the user's choice (and rewrite the mapping below) when
+      // discovery lags or reports a shorter effort list for the model.
+      effort: mapping.effort && isReasoningEffort(mapping.effort) ? mapping.effort : 'auto',
       executor: mapping.executor && isExecutor(mapping.executor) ? mapping.executor : 'local',
       mcpConfig: convertAcpMcpServersToAmpConfig(params.mcpServers),
       cwd,
@@ -1116,6 +1120,9 @@ export class AmpAcpAgent {
     } else if (process.env.AMP_ACP_CONTINUE_LATEST) {
       options.continue = true;
       console.error('[acp] AMP_ACP_CONTINUE_LATEST set; continuing latest thread on this installation');
+      if (s.model || effort) {
+        console.error('[acp] the continued thread keeps the model and effort Amp pinned for it; ignoring the selected model/effort on this first turn');
+      }
     }
 
     const turnUsage = new TurnUsage();
@@ -1286,9 +1293,15 @@ export class AmpAcpAgent {
     }
     next.effort = supportedEffort({ model: next.model, models: s.models }, next.effort);
 
-    // Amp pins model and effort when it creates the thread; `threads continue` rejects both.
-    if (s.threadId && (next.model !== s.model || next.agentMode !== s.agentMode || next.effort !== s.effort)) {
-      throw RequestError.invalidParams(undefined, 'Amp fixes the model and reasoning effort when it creates the thread. Start a new session to change them.');
+    // Amp pins the model, effort, and the model an agent mode routes to when it
+    // creates the thread. `threads continue` rejects --model and --effort and
+    // keeps the thread's model even when --mode changes, so reject selection
+    // changes once creation starts — including while the first turn is still
+    // running, before Amp reports the thread ID. A cancelled turn left the
+    // thread uncreated, so its options may change again.
+    const creatingThread = s.active !== null && !s.active.controller.signal.aborted;
+    if ((s.threadId || creatingThread) && (next.model !== s.model || next.agentMode !== s.agentMode || next.effort !== s.effort)) {
+      throw RequestError.invalidParams(undefined, 'Amp fixes the model, reasoning effort, and agent mode when it creates the thread. Start a new session to change them.');
     }
 
     const changed = next.executor !== s.executor

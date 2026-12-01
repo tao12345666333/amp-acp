@@ -3,6 +3,8 @@ import { describe, it, beforeEach, afterEach, expect, mock } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { FileThreadMappingStore } from './thread-mapping-store.js';
+import type { AmpModel as DiscoveredAmpModel } from './agent-models.js';
 
 const capturedCalls: { options: Record<string, unknown> }[] = [];
 
@@ -33,7 +35,9 @@ const mockClient = {
 
 const noHistory = async () => [];
 
-function createAgent(): InstanceType<typeof AmpAcpAgent> {
+function createAgent(
+  discoverModels: () => DiscoveredAmpModel[] = () => [{ modelId: 'anthropic/claude-opus-5-5', name: 'Claude Opus 5.5' }],
+): InstanceType<typeof AmpAcpAgent> {
   return new AmpAcpAgent(mockClient, createAmpTransport('sdk'), {
     orbTransport: {
       name: 'sdk',
@@ -46,7 +50,7 @@ function createAgent(): InstanceType<typeof AmpAcpAgent> {
     exportThread: noHistory,
     replayRetry: { attempts: 1, delayMs: 0 },
     discoverPluginModes: () => [],
-    discoverModels: () => [{ modelId: 'anthropic/claude-opus-5-5', name: 'Claude Opus 5.5' }],
+    discoverModels,
   });
 }
 
@@ -166,6 +170,48 @@ describe('AmpAcpAgent session/load', () => {
     expect(lastCall.options.effort).toBe('xhigh');
     // Local-only options stay off Orb prompts even though bypass was persisted.
     expect(lastCall.options.dangerouslyAllowAll).toBeUndefined();
+  });
+
+  it('keeps a persisted effort that the current discovery no longer lists', async () => {
+    const first = createAgent();
+    await first.initialize({ protocolVersion: 1, clientCapabilities: {} });
+    const session = await first.newSession({ cwd: '/tmp', mcpServers: [] });
+    await first.setSessionConfigOption({
+      sessionId: session.sessionId,
+      configId: 'execution-environment',
+      value: 'orb',
+    });
+    await first.setSessionConfigOption({
+      sessionId: session.sessionId,
+      configId: 'amp-model',
+      value: 'anthropic/claude-opus-5-5',
+    });
+    await first.setSessionConfigOption({
+      sessionId: session.sessionId,
+      configId: 'reasoning-effort',
+      value: 'xhigh',
+    });
+    await first.prompt({
+      sessionId: session.sessionId,
+      prompt: [{ type: 'text', text: 'hello' }],
+    });
+
+    // A later process discovers a shorter effort list for the same model.
+    const narrowed = createAgent(() => [
+      { modelId: 'anthropic/claude-opus-5-5', name: 'Claude Opus 5.5', efforts: ['low', 'high'] },
+    ]);
+    await narrowed.initialize({ protocolVersion: 1, clientCapabilities: {} });
+    const loaded = await narrowed.loadSession({
+      sessionId: session.sessionId,
+      cwd: '/tmp',
+      mcpServers: [],
+    });
+
+    const byId = new Map(loaded.configOptions?.map((option) => [option.id, option]));
+    expect(byId.get('reasoning-effort')?.currentValue).toBe('xhigh');
+    // Loading must not overwrite the saved choice with the narrowed value.
+    const store = new FileThreadMappingStore(stateDir);
+    expect((await store.load(session.sessionId))?.effort).toBe('xhigh');
   });
 
   it('replays thread history as session/update notifications on load', async () => {

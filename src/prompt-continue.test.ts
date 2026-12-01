@@ -192,6 +192,57 @@ describe('AmpAcpAgent prompt() continue option', () => {
     expect(agent.sessions.get(session.sessionId)).toMatchObject({ model: 'anthropic/claude-opus-5-5', effort: 'low' });
   });
 
+  it('refuses a model or effort change while the first turn is creating the thread', async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const transport: AmpTransport = {
+      name: 'sdk',
+      async *execute() {
+        started.resolve();
+        await release.promise;
+        yield { type: 'system', subtype: 'init', session_id: threadId };
+        yield { type: 'result', subtype: 'success', is_error: false };
+      },
+    };
+    agent = new AmpAcpAgent(mockClient, transport, {
+      discoverPluginModes: () => [],
+      discoverModels: () => [
+        { modelId: 'anthropic/claude-opus-5-5', name: 'Claude Opus 5.5', efforts: ['low', 'high'] },
+        { modelId: 'openai/gpt-6-sol', name: 'GPT-6 Sol', efforts: ['low', 'high'] },
+      ],
+    });
+    await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });
+    const session = await agent.newSession({ cwd: '/tmp', mcpServers: [] });
+    await agent.setSessionConfigOption({ sessionId: session.sessionId, configId: 'amp-model', value: 'anthropic/claude-opus-5-5' });
+    const prompt = agent.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text: 'hello' }] });
+    try {
+      await started.promise;
+      // Amp has not reported the thread ID yet, but the turn already pinned it.
+      expect(agent.sessions.get(session.sessionId)?.threadId ?? null).toBeNull();
+      await expect(agent.setSessionConfigOption({
+        sessionId: session.sessionId,
+        configId: 'amp-model',
+        value: 'openai/gpt-6-sol',
+      })).rejects.toThrow('Start a new session');
+      await expect(agent.setSessionConfigOption({
+        sessionId: session.sessionId,
+        configId: 'reasoning-effort',
+        value: 'high',
+      })).rejects.toThrow('Start a new session');
+      // Rejected changes must not desync the session from the running thread.
+      expect(agent.sessions.get(session.sessionId)).toMatchObject({
+        model: 'anthropic/claude-opus-5-5',
+        effort: 'auto',
+      });
+      release.resolve();
+      expect((await prompt).stopReason).toBe('end_turn');
+      expect(agent.sessions.get(session.sessionId)?.threadId).toBe(threadId);
+    } finally {
+      release.resolve();
+      await prompt;
+    }
+  });
+
   it('allows config changes after cancellation before Amp reports its thread ID', async () => {
     const transport: AmpTransport = {
       name: 'cli',

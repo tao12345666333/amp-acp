@@ -204,10 +204,9 @@ export function buildAmpSdkOptions(options: AmpExecutionOptions): AmpOptions {
   return {
     cwd: options.cwd,
     env: options.env,
-    // Explicit models bypass the pinned SDK so they can use --model.
+    // Explicit models and image turns take the CLI path above, so this SDK
+    // path carries no model, effort, or --execute flags.
     mode: options.agentMode,
-    // Keep the existing effort feature route on CLI turns; SDK-only turns
-    // use Amp's default effort rather than the SDK's separate --effort flag.
     ...(options.thinking !== undefined ? { thinking: options.thinking } : {}),
     executor: options.executor,
     project: options.project,

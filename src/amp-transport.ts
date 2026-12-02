@@ -54,10 +54,8 @@ export type AmpMcpConfig = Record<string, AmpMcpServerConfig>;
 export type AmpMode = string & {};
 
 /**
- * Amp reasoning effort. Effort is a thread feature, separate from model
- * selection: the model chooses what runs, effort chooses how much reasoning
- * it performs. The Amp CLI accepts it as the `--features effort:<level>`
- * thread feature used by this adapter.
+ * Amp reasoning effort, passed as `--effort <level>`. Amp accepts it only
+ * together with `--model`, and only when it creates the thread.
  */
 export type AmpEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
@@ -206,10 +204,9 @@ export function buildAmpSdkOptions(options: AmpExecutionOptions): AmpOptions {
   return {
     cwd: options.cwd,
     env: options.env,
-    // Explicit models bypass the pinned SDK so they can use --model.
+    // Explicit models and image turns take the CLI path above, so this SDK
+    // path carries no model, effort, or --execute flags.
     mode: options.agentMode,
-    // Keep the existing effort feature route on CLI turns; SDK-only turns
-    // use Amp's default effort rather than the SDK's separate --effort flag.
     ...(options.thinking !== undefined ? { thinking: options.thinking } : {}),
     executor: options.executor,
     project: options.project,
@@ -240,8 +237,11 @@ export function buildAmpCliArgs(options: AmpExecutionOptions): string[] {
   }
   args.push('--no-archive-after-execute');
   if (options.agentMode) args.push('--mode', options.agentMode);
-  if (options.model) args.push('--model', options.model);
-  if (options.effort) args.push('--features', `effort:${options.effort}`);
+  // Amp pins model and effort when it creates a thread and rejects both on `threads continue`.
+  if (options.model && !options.continue) {
+    args.push('--model', options.model);
+    if (options.effort) args.push('--effort', options.effort);
+  }
   if (options.dangerouslyAllowAll) args.push('--dangerously-allow-all');
   if (options.mcpConfig) args.push('--mcp-config', JSON.stringify(options.mcpConfig));
 

@@ -72,11 +72,13 @@ if (argv[0] === 'threads' && argv[1] === 'export') {
 }
 
 if (argv[0] === 'plugins' && argv[1] === 'show-agent-options') {
-  console.log('Models');
-  console.log('  acme/fake-model (Fake Model)');
-  console.log('');
-  console.log('Built-in tools');
-  console.log('  create_file');
+  console.log(JSON.stringify({
+    models: [
+      { id: 'acme/fake-model', displayName: 'Fake Model', capabilities: { efforts: ['low', 'medium', 'high', 'xhigh', 'max'] } },
+      { id: 'acme/narrow-model', displayName: 'Narrow Model', capabilities: { efforts: ['low', 'high'] } },
+      { id: 'acme/bare-model', displayName: 'Bare Model' },
+    ],
+  }));
   process.exit(0);
 }
 
@@ -178,6 +180,20 @@ describe('session/load across adapter restarts', () => {
           mcpServers: [],
         });
         sessionId = session.sessionId;
+
+        // Per-model efforts come from the CLI JSON payload: auto plus the model's list.
+        const narrowed = await agent.request(methods.agent.session.setConfigOption, {
+          sessionId,
+          configId: 'amp-model',
+          value: 'acme/narrow-model',
+        });
+        const effortOptions = narrowed.configOptions?.find((option) => option.id === 'reasoning-effort');
+        expect(effortOptions?.options?.map((option) => option.value)).toEqual(['auto', 'low', 'high']);
+        await expect(agent.request(methods.agent.session.setConfigOption, {
+          sessionId,
+          configId: 'reasoning-effort',
+          value: 'max',
+        })).rejects.toThrow('Unsupported reasoning effort');
 
         await agent.request(methods.agent.session.setConfigOption, {
           sessionId,
@@ -310,20 +326,21 @@ describe('session/load across adapter restarts', () => {
       await killProcess(second.process);
     }
 
-    // The follow-up prompt must continue the mapped thread with the persisted model.
+    // Amp pins model and effort when it creates the thread and rejects both on `threads continue`.
     const invocations = await fakeAmpInvocations();
     const executes = invocations.filter((i) => i.prompt !== null);
     expect(executes).toHaveLength(2);
+    const created = executes[0]!;
+    expect(created.argv).not.toContain('continue');
+    expect(created.argv[created.argv.indexOf('--model') + 1]).toBe('acme/fake-model');
+    expect(created.argv[created.argv.indexOf('--effort') + 1]).toBe('xhigh');
     const followUp = executes[1]!;
     expect(followUp.argv).toContain('continue');
     expect(followUp.argv).toContain(THREAD_ID);
-    const modelIndex = followUp.argv.indexOf('--model');
-    expect(modelIndex).toBeGreaterThanOrEqual(0);
-    expect(followUp.argv[modelIndex + 1]).toBe('acme/fake-model');
+    expect(followUp.argv).not.toContain('--model');
+    expect(followUp.argv).not.toContain('--effort');
+    expect(followUp.argv).not.toContain('--features');
     expect(followUp.argv).not.toContain('--mode');
-    const featuresIndex = followUp.argv.indexOf('--features');
-    expect(featuresIndex).toBeGreaterThanOrEqual(0);
-    expect(followUp.argv[featuresIndex + 1]).toBe('effort:xhigh');
     expect(followUp.argv).toContain('--stream-json-thinking');
 
     // The load must have exported exactly the mapped thread's history.

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Apply the selected reasoning effort. amp-acp sent it as `--features effort:<value>`, which Amp ignores; it now passes `--effort <value>` with `--model` when Amp creates the thread.
+- Stop sending `--model` on continued turns. Amp rejects it on `threads continue` with "The --model flag is not enabled for your account". With a model selected, this broke each Orb turn after the first, and local turns that start a new CLI process, such as after `session/load` or a permission change.
+- Reject **Model** and **Reasoning Effort** changes while the first prompt is still creating the thread. Only changes after Amp reported the thread ID were rejected, so a change made during that window was accepted while the running turn kept the previous selection, leaving the session state and its saved mapping permanently out of step with the thread.
+- Keep the persisted reasoning effort on `session/load` and `session/resume` when the current model discovery reports a shorter effort list for the model. amp-acp narrowed the saved value to `auto` and then persisted the narrowed value, losing the original choice.
+
+### Changed
+
+- The **Reasoning Effort** option lists only the efforts the selected model supports, read from `capabilities.efforts` in `amp plugins show-agent-options --json`. *Default* and agent modes offer only `auto`. Unsupported values return an invalid-params error.
+- Changing the model, the reasoning effort, or the agent mode once the thread exists returns an invalid-params error naming all three. Amp pins the model and effort at creation and keeps the thread's model even when `threads continue` receives another `--mode`.
+- Log a warning when `AMP_ACP_CONTINUE_LATEST` makes the first turn continue an existing thread, so a selected model or effort that Amp then ignores is not silently dropped.
+
 ## 0.13.0 - 2026-11-15
 
 ### Changed

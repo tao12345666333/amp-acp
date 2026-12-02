@@ -184,16 +184,8 @@ describe('Binary integration tests', () => {
     expect(model.currentValue).toBe('default');
     const effort = configOptions.find((option) => option.id === 'reasoning-effort')!;
     expect(effort.currentValue).toBe('auto');
-    expect(effort.options?.map((option) => option.value)).toEqual([
-      'auto',
-      'none',
-      'minimal',
-      'low',
-      'medium',
-      'high',
-      'xhigh',
-      'max',
-    ]);
+    // Amp takes --effort only with --model, so Default offers no explicit effort.
+    expect(effort.options?.map((option) => option.value)).toEqual(['auto']);
     // "Default" (Amp picks) always comes first; models discovered from the
     // installed Amp CLI and agent modes registered by plugins follow it.
     const values = model.options?.map((option) => option.value) ?? [];
@@ -228,6 +220,12 @@ describe('Binary integration tests', () => {
       mcpServers: [],
     });
     const sessionId = sessionResp.result!.sessionId as string;
+    // Effort needs a provider/name model. An undiscovered one accepts every effort; Amp validates it.
+    await sendAndWait('session/set_config_option', {
+      sessionId,
+      configId: 'amp-model',
+      value: 'acme/acp-test-model',
+    });
 
     const resp = await sendAndWait('session/set_config_option', {
       sessionId,

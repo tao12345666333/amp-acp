@@ -338,6 +338,32 @@ MCP servers configured in Zed's `context_servers` are automatically forwarded to
 | **HTTP** | Remote HTTP MCP servers | `https://mcp.exa.ai/mcp` |
 | **SSE** | Remote Server-Sent Events MCP servers | `https://mcp.monday.com/sse` |
 
+### MCP tool calls and code mode
+
+By default Amp does not call MCP tools directly. The model finds them with `tool_search` and calls them from a `code_exec` script, and Amp's stream reports only the `code_exec` call with a Markdown summary of the script's output. The individual MCP calls are not in the stream, so amp-acp cannot forward them.
+
+A plugin agent mode that excludes `tool_search` and `code_exec` makes Amp send MCP tools to the model directly:
+
+```ts
+// @amp-agent-mode {"key":"direct-mcp","label":"Direct MCP"}
+import type { PluginAPI } from '@ampcode/plugin'
+
+export default function (amp: PluginAPI) {
+  const agent = amp.createAgent({
+    model: 'anthropic/claude-sonnet-5-5',
+    tools: { exclude: ['tool_search', 'code_exec'] },
+  })
+  amp.registerAgentMode({
+    key: 'direct-mcp',
+    label: 'Direct MCP',
+    description: 'Calls MCP tools directly instead of through code_exec.',
+    agent: agent.definition,
+  })
+}
+```
+
+In that mode each MCP call arrives as its own `tool_call`. The title is the MCP tool name, `_meta.amp` holds `mcpServer` and `mcpTool`, and `rawOutput` is `{ content }` with the MCP result's content blocks. Amp's stream drops `structuredContent`, so it is not in `rawOutput`. The opt-out applies to every MCP server in the mode; Amp has no per-server setting.
+
 ### Example: Using Exa Search with Amp
 
 ```json

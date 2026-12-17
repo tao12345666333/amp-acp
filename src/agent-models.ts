@@ -27,8 +27,9 @@ const SHOW_AGENT_OPTIONS_TIMEOUT_MS = 8000;
  */
 export const SHOW_AGENT_OPTIONS_CACHE_TTL_MS = 60_000;
 
-/** Successful `amp plugins show-agent-options --json` stdout with its expiry, keyed by cwd + CLI path. */
-const showAgentOptionsCache = new Map<string, { expires: number; stdout: string }>();
+const RETRY_AFTER_MS = 30_000;
+const MAX_CATALOG_AGE_MS = 5 * 60_000;
+const showAgentOptionsCache = new Map<string, { refreshAt: number; discardAt: number; stdout: string }>();
 
 interface ShowAgentOptionsModel {
   id?: unknown;
@@ -55,18 +56,20 @@ function stringField(value: unknown): string {
  * unexpected CLI response cannot break session setup.
  */
 export function parseShowAgentOptions(output: string): AmpModel[] {
+  return parseCatalog(output) ?? [];
+}
+
+/** A valid empty list clears the selector. Invalid output can use a previous result. */
+function parseCatalog(output: string): AmpModel[] | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(output);
   } catch {
-    return [];
+    return null;
   }
 
-  const rawModels: unknown[] = Array.isArray(parsed)
-    ? parsed
-    : parsed && typeof parsed === 'object' && Array.isArray((parsed as ShowAgentOptionsPayload).models)
-      ? (parsed as ShowAgentOptionsPayload).models as unknown[]
-      : [];
+  const rawModels = Array.isArray(parsed) ? parsed : (parsed as ShowAgentOptionsPayload | null)?.models;
+  if (!Array.isArray(rawModels)) return null;
 
   const models: AmpModel[] = [];
   const seen = new Set<string>();
@@ -85,15 +88,13 @@ export function parseShowAgentOptions(output: string): AmpModel[] {
         : entry.capabilities ? { efforts: [] } : {}),
     });
   }
-  return models;
+  return rawModels.length > 0 && models.length === 0 ? null : models;
 }
 
 /**
- * Run `amp plugins show-agent-options --json` in `cwd` and return stdout, or
- * null on any failure. Successful output is cached per process for
- * `(cwd, AMP_CLI_PATH)` and reused until SHOW_AGENT_OPTIONS_CACHE_TTL_MS old,
- * so `session/new` does not block the event loop on a spawn every time.
- * Failures are not cached, so a later session can retry.
+ * Run `amp plugins show-agent-options --json` in `cwd`. A failed refresh
+ * delays the next probe without extending the original catalog's lifetime.
+ * A cold miss can retry on the very next session.
  * Set `AMP_ACP_DISABLE_SHOW_AGENT_OPTIONS=1` to skip the CLI (used by tests).
  */
 export function readShowAgentOptions(cwd: string): string | null {
@@ -101,7 +102,7 @@ export function readShowAgentOptions(cwd: string): string | null {
   const command = process.env.AMP_CLI_PATH ?? 'amp';
   const cacheKey = `${cwd}\0${command}`;
   const cached = showAgentOptionsCache.get(cacheKey);
-  if (cached && cached.expires > Date.now()) return cached.stdout;
+  if (cached && Date.now() < cached.refreshAt && Date.now() < cached.discardAt) return cached.stdout;
   try {
     const result = spawnSync(command, ['plugins', 'show-agent-options', '--json'], {
       cwd,
@@ -111,14 +112,26 @@ export function readShowAgentOptions(cwd: string): string | null {
       // stdin is the ACP stream in production; never let the child inherit it.
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    if (result.error || result.status !== 0) return null;
-    const stdout = result.stdout;
-    if (typeof stdout !== 'string') return null;
-    showAgentOptionsCache.set(cacheKey, { expires: Date.now() + SHOW_AGENT_OPTIONS_CACHE_TTL_MS, stdout });
-    return stdout;
+    const { stdout } = result;
+    if (!result.error && result.status === 0 && typeof stdout === 'string' && parseCatalog(stdout) !== null) {
+      const now = Date.now();
+      showAgentOptionsCache.set(cacheKey, {
+        refreshAt: now + SHOW_AGENT_OPTIONS_CACHE_TTL_MS,
+        discardAt: now + MAX_CATALOG_AGE_MS,
+        stdout,
+      });
+      return stdout;
+    }
   } catch {
-    return null;
+    // A thrown spawn error follows the same fallback as a failed exit.
   }
+  const now = Date.now();
+  if (cached && now < cached.discardAt) {
+    cached.refreshAt = now + RETRY_AFTER_MS;
+    return cached.stdout;
+  }
+  showAgentOptionsCache.delete(cacheKey);
+  return null;
 }
 
 /** Drop cached `amp plugins show-agent-options --json` output. Used by tests. */
@@ -130,8 +143,8 @@ export function clearShowAgentOptionsCache(): void {
  * Discover the models the installed Amp CLI offers for a thread.
  *
  * Amp replaced the built-in `low`/`medium`/`high`/`ultra` dial modes with a
- * model selector; this is its discovery command. On any failure the list is
- * empty and sessions run with Amp's own default model.
+ * model selector; this is its discovery command. Without a usable result
+ * sessions can still run with Amp's own default model.
  */
 export function discoverModels(cwd: string, options: DiscoverModelsOptions = {}): AmpModel[] {
   const showAgentOptions = options.showAgentOptions ?? readShowAgentOptions;

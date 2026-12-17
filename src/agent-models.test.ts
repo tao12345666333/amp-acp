@@ -92,6 +92,7 @@ describe('discoverModels', () => {
       return discoverModels(dir).map(model => model.modelId);
     };
     const respond = (output: string) => writeFileSync(join(dir, 'response'), output);
+    const calls = () => readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n').length;
     try {
       writeFileSync(command, '#!/bin/sh\necho hit >> calls\ncat response\n', { mode: 0o700 });
       process.env.AMP_CLI_PATH = command;
@@ -103,12 +104,17 @@ describe('discoverModels', () => {
       expect(list(61)).toEqual(['vendor/first']);
       respond('broken JSON');
       expect(list(90)).toEqual(['vendor/first']);
-      expect(readFileSync(join(dir, 'calls'), 'utf8')).toBe('hit\nhit\nhit\n');
+      expect(calls()).toBe(3);
       expect(list(91)).toEqual(['vendor/first']);
+      expect(calls()).toBe(4);
       respond('{"models":[{"id":"vendor/next"}]}');
       expect(list(121)).toEqual(['vendor/next']);
       respond('{"models":[]}');
       expect(list(181)).toEqual([]);
+      expect(calls()).toBe(6);
+      rmSync(join(dir, 'response'));
+      expect(list(182)).toEqual([]);
+      expect(calls()).toBe(6);
       respond('[{"id":"vendor/final"}]');
       expect(list(241)).toEqual(['vendor/final']);
       respond('invalid');

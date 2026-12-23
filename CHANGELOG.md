@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Report turns that Amp starts by itself (schedules, GitHub events, subagents, messages from another Amp client) through the experimental ACP v2 bridge. Opt in with `AMP_ACP_LIVE_FOLLOW=1`.
+
 ### Fixed
 
 - Apply the selected reasoning effort. amp-acp sent it as `--features effort:<value>`, which Amp ignores; it now passes `--effort <value>` with `--model` when Amp creates the thread.

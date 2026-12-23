@@ -20,10 +20,13 @@ import type {
 } from '@agentclientprotocol/sdk/unstable';
 import packageJson from '../package.json';
 import type { AcpClient } from './acp-client.js';
+import { LiveFollow } from './live-follow.js';
 import { AmpAcpAgent, preparePrompt } from './server.js';
 
 const PACKAGE_VERSION: string = packageJson.version;
 const PLAN_ID = 'amp-plan';
+/** Listed while idle so the client keeps the session open for work Amp starts itself. */
+const WATCH_BACKGROUND = [{ type: 'amp_thread_watch' }];
 
 function toAcpV2ConfigOptions(
   options: NewSessionResponse['configOptions'],
@@ -100,6 +103,7 @@ export class AcpV2Adapter {
   private connection?: AgentConnection;
   private readonly inner: AmpAcpAgent;
   private readonly inflightBySession = new Map<string, number>();
+  private readonly live = process.env.AMP_ACP_LIVE_FOLLOW === '1' ? new LiveFollow() : undefined;
 
   constructor() {
     const fakeClient: AcpClient = {
@@ -187,12 +191,33 @@ export class AcpV2Adapter {
       cwd: request.cwd,
       mcpServers: toV1McpServers(request.mcpServers),
     });
+    this.startFollowing(request.sessionId);
     return { configOptions: toAcpV2ConfigOptions(session.configOptions) };
+  }
+
+  private startFollowing(sessionId: string): void {
+    const threadId = this.inner.sessions.get(sessionId)?.threadId;
+    if (!this.live || !threadId) return;
+    this.live.follow(sessionId, threadId, {
+      update: (update) => this.sendUpdate(sessionId, toAcpV2Update(update as SessionUpdate)),
+      state: (state) => this.sendUpdate(sessionId, {
+        sessionUpdate: 'state_update',
+        state,
+        ...(state === 'idle' ? { stopReason: 'end_turn' } : {}),
+        background: WATCH_BACKGROUND,
+      } as unknown as v2.SessionUpdate),
+    });
+  }
+
+  private background(sessionId: string): { background?: typeof WATCH_BACKGROUND } {
+    return this.live && this.inner.sessions.get(sessionId)?.threadId ? { background: WATCH_BACKGROUND } : {};
   }
 
   private async closeSession(request: v2.CloseSessionRequest): Promise<void> {
     await this.inner.cancel({ sessionId: request.sessionId } as CancelNotification);
     this.inner.sessions.delete(request.sessionId);
+    // After the cancelled turn settled, which would otherwise start following again.
+    this.live?.stop(request.sessionId);
   }
 
   private async setConfigOption(
@@ -208,6 +233,7 @@ export class AcpV2Adapter {
     preparePrompt(prompt);
     const messageId = messageIdFor(request.sessionId);
     const text = textFromPrompt(prompt);
+    this.live?.get(request.sessionId)?.beginOwnTurn();
     this.inflightBySession.set(request.sessionId, (this.inflightBySession.get(request.sessionId) ?? 0) + 1);
 
     // v2 returns immediately; the turn runs in the background and reports its
@@ -247,6 +273,7 @@ export class AcpV2Adapter {
       state: 'idle',
       stopReason,
       usage: usage as unknown as v2.Usage,
+      ...this.background(sessionId),
     } as v2.SessionUpdate).finally(() => this.releaseTurn(sessionId));
   }
 
@@ -262,7 +289,8 @@ export class AcpV2Adapter {
         sessionUpdate: 'state_update',
         state: 'idle',
         stopReason: 'refusal',
-      }).finally(() => this.releaseTurn(sessionId));
+        ...this.background(sessionId),
+      } as v2.SessionUpdate).finally(() => this.releaseTurn(sessionId));
     });
   }
 
@@ -270,6 +298,8 @@ export class AcpV2Adapter {
     const next = (this.inflightBySession.get(sessionId) ?? 1) - 1;
     if (next <= 0) {
       this.inflightBySession.delete(sessionId);
+      this.startFollowing(sessionId);
+      this.live?.get(sessionId)?.endOwnTurn();
     } else {
       this.inflightBySession.set(sessionId, next);
     }

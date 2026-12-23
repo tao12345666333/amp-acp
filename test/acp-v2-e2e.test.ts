@@ -23,7 +23,16 @@ beforeAll(async () => {
   fixtureDir = await mkdtemp(path.join(os.tmpdir(), 'amp-acp-v2-e2e-'));
   fakeAmpPath = path.join(fixtureDir, 'amp.mjs');
   await writeFile(fakeAmpPath, `#!/usr/bin/env node
+import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+
+if (process.argv[2] === 'threads' && (process.argv[3] === 'list' || process.argv[3] === 'export')) {
+  const thread = JSON.parse(readFileSync(process.env.FAKE_THREAD_FILE, 'utf8'));
+  console.log(JSON.stringify(process.argv[3] === 'list'
+    ? [{ id: thread.id, updated: thread.updated, messageCount: thread.messages.length }]
+    : thread));
+  process.exit(0);
+}
 
 createInterface({ input: process.stdin }).on('line', (line) => {
   const input = JSON.parse(line);
@@ -54,7 +63,7 @@ async function stopProcess(process: ChildProcess): Promise<void> {
   ]);
 }
 
-function startClient(stateDir: string) {
+function startClient(stateDir: string, env: Record<string, string> = {}) {
   const process = spawn(BINARY_PATH, [], {
     cwd: fixtureDir,
     env: {
@@ -66,6 +75,7 @@ function startClient(stateDir: string) {
       AMP_ACP_STATE_DIR: stateDir,
       AMP_ACP_DISABLE_PLUGIN_LIST: '1',
       AMP_ACP_SYSTEM_PLUGIN_DIR: path.join(fixtureDir, 'no-plugins'),
+      ...env,
     },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -83,8 +93,8 @@ function startClient(stateDir: string) {
   const send = (id: number, method: string, params: Record<string, unknown>): void => {
     process.stdin!.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
   };
-  const waitFor = async (predicate: (message: JsonRpcMessage) => boolean): Promise<JsonRpcMessage> => {
-    const deadline = Date.now() + 5000;
+  const waitFor = async (predicate: (message: JsonRpcMessage) => boolean, timeoutMs = 5000): Promise<JsonRpcMessage> => {
+    const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const message = messages.find(predicate);
       if (message) return message;
@@ -152,6 +162,47 @@ describe('ACP v2 adapter', () => {
       await stopProcess(process);
     }
   });
+
+  it('reports a turn Amp started by itself when live follow is on', async () => {
+    const threadFile = path.join(fixtureDir, 'live-thread.json');
+    const threadId = 'T-01a03c00-e608-7007-8181-5c1cc56757be';
+    const message = (id: string, role: string, text: string) =>
+      ({ protocolMessageID: id, role, createdAt: new Date().toISOString(), content: [{ type: 'text', text }] });
+    const saveThread = (updated: string, state: string, messages: unknown[]) =>
+      writeFile(threadFile, JSON.stringify({ id: threadId, updated, messages, meta: { lastKnownAgentState: { state } } }));
+    await saveThread('1', 'idle', []);
+    const { process, messages, send, waitFor } = startClient(path.join(fixtureDir, 'live-state'), {
+      AMP_ACP_LIVE_FOLLOW: '1',
+      AMP_ACP_FOLLOW_INTERVAL_MS: '2000',
+      FAKE_THREAD_FILE: threadFile,
+    });
+    const updates = () => messages
+      .filter((entry) => entry.method === 'session/update')
+      .map((entry) => entry.params?.update as { sessionUpdate: string; state?: string; background?: unknown; content?: { text?: string } });
+    try {
+      send(1, 'initialize', { protocolVersion: 2, info: { name: 'v2-live', version: '0.0.0' }, capabilities: {} });
+      await waitFor((entry) => entry.id === 1);
+      send(2, 'session/new', { cwd: fixtureDir, mcpServers: [] });
+      const sessionId = (await waitFor((entry) => entry.id === 2)).result?.sessionId;
+      send(3, 'session/prompt', { sessionId, prompt: [{ type: 'text', text: 'hello' }] });
+      const isIdle = (entry: JsonRpcMessage) =>
+        entry.method === 'session/update' && (entry.params?.update as { state?: string }).state === 'idle';
+      const idle = await waitFor(isIdle);
+      expect((idle.params?.update as { background?: unknown }).background).toEqual([{ type: 'amp_thread_watch' }]);
+
+      const before = updates().length;
+      const ownMessages = messages.length;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await saveThread('2', 'idle', [message('m1', 'user', 'scheduled check'), message('m2', 'assistant', 'all clear')]);
+      await waitFor((entry) => messages.indexOf(entry) >= ownMessages && isIdle(entry), 10_000);
+      const live = updates().slice(before).filter((update) => update.sessionUpdate !== 'available_commands_update' && update.sessionUpdate !== 'session_info_update');
+      expect(live.map((update) => update.state ?? update.content?.text?.trim())).toEqual([
+        'running', '> **Sent to Amp outside this app**\n>\n> scheduled check', 'all clear', 'idle',
+      ]);
+    } finally {
+      await stopProcess(process);
+    }
+  }, 20_000);
 
   it('rejects embedded binary resources before acknowledging a turn', async () => {
     const { process, messages, send, waitFor } = startClient(path.join(fixtureDir, 'binary-resource-state'));

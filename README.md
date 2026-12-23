@@ -225,7 +225,7 @@ Selecting a model passes it to the Amp CLI as `--model <provider/model>` for bot
 
 The selector can list models that Amp's server refuses when it creates the thread. The turn then fails with a 400 that does not name the model. amp-acp puts `Amp rejected the model "<model id>". Choose another model.` on the line before the original error. It does this only for an explicit model selection and a failed thread creation with status 400. Other errors are unchanged.
 
-Set `AMP_ACP_DISABLE_SHOW_AGENT_OPTIONS=1` to skip the CLI discovery (tests use this). The result is cached for 60 seconds per working directory, so a model added by an Amp release shows up in the selector of new sessions within about a minute, without an adapter restart. When discovery fails (for example, the Amp CLI is not on `PATH`), new sessions list *Default* plus any plugin agent modes; restored sessions also retain their saved selection.
+Set `AMP_ACP_DISABLE_SHOW_AGENT_OPTIONS=1` to skip the CLI discovery (tests use this). The adapter caches a successful result in memory for 60 seconds per working directory and CLI path. If a refresh fails or returns malformed output, new sessions can use the last successful list for up to five minutes from the original lookup. The adapter waits 30 seconds between refresh attempts while that list is usable. A successful empty list clears the old models. Without a usable list, new sessions show *Default* plus any plugin agent modes and the next session can retry immediately. Restored sessions retain their saved selection.
 
 ### Plugin agent modes
 

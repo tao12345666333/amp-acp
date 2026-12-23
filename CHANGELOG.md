@@ -10,6 +10,7 @@
 - Keep the persisted reasoning effort on `session/load` and `session/resume` when the current model discovery reports a shorter effort list for the model. amp-acp narrowed the saved value to `auto` and then persisted the narrowed value, losing the original choice.
 - Name the selected model when Amp refuses to create a thread with it. The turn error now starts with `Amp rejected the model "<model id>". Choose another model.`, followed by the original Amp error. This applies only to an explicit model selection and a failed thread creation with status 400; other errors are unchanged. ACP v1 errors and v2 error notices both carry the hint.
 - Prebuilt binary: Orb turns no longer run the `@ampcode/cli` in the opened project's `node_modules`, which may be old. They use the Amp CLI from `AMP_CLI_PATH` or `PATH`. The binary also no longer copies Amp's native binary into that project's `node_modules`.
+- Convert option ids in `config_option_update` for ACP v2 clients. The v2 bridge forwarded the v1 `id` instead of `configId`, so changing a config option could break the client's session (T3 Code failed to start the turn).
 
 ### Changed
 

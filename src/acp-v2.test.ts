@@ -42,6 +42,18 @@ describe('toAcpV2Update', () => {
     });
   });
 
+  test('renames option ids in a config_option_update', () => {
+    const update = {
+      sessionUpdate: 'config_option_update',
+      configOptions: [{ id: 'model', name: 'Model', type: 'select', currentValue: 'default', options: [] }],
+    } as SessionUpdate;
+
+    expect(toAcpV2Update(update)).toEqual({
+      sessionUpdate: 'config_option_update',
+      configOptions: [{ configId: 'model', name: 'Model', type: 'select', currentValue: 'default', options: [] }],
+    } as unknown as ReturnType<typeof toAcpV2Update>);
+  });
+
   test('passes through updates shared by both protocol versions', () => {
     const update = {
       sessionUpdate: 'agent_message_chunk',

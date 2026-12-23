@@ -193,7 +193,6 @@ Differences from the CLI route:
 - Replies arrive per complete message, checked every 2 seconds, not per token.
 - Cancelling stops following the turn. The Orb keeps working, because the API has no call to stop it.
 - Image prompts are rejected with an error.
-- The API reports no token usage, so `PromptResponse.usage` and `usage_update` are not sent.
 - The project is the Amp project whose repository matches the `origin` remote; without a match the Orb starts without a project. `AMP_ACP_ORB_PROJECT` overrides this.
 - `session/load` history is also read through the API.
 

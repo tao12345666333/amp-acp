@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { AmpApi, createApiTransport, repositoryKey } from './amp-api.js';
 import type { AmpStreamMessage } from './amp-transport.js';
+import { TurnUsage } from './turn-usage.js';
 
 const T = 'T-00000000-0000-4000-8000-000000000001';
 const at = (seconds: number) => new Date(1_800_000_000_000 + seconds * 1000).toISOString();
@@ -95,6 +96,15 @@ describe('API transport', () => {
     ]);
     const out = await run(api);
     expect(out.filter((m) => m.type === 'user').flatMap((m) => (m.message!.content as any[]).map((b) => [b.tool_use_id, b.content]))).toEqual([['t1', 'ok'], ['t2', 'boom']]);
+  });
+
+  test('passes on the token usage of each reply', async () => {
+    const prompt = text('u1', 'user', 'hi', 10);
+    const reply = { ...text('a1', 'assistant', 'done', 11), usage: { inputTokens: 5, outputTokens: 7, cacheCreationInputTokens: null, cacheReadInputTokens: 90 } };
+    const out = await run(fakeApi([{ state: 'idle', stateAt: 12, messages: [prompt, reply] }]).api);
+    const turn = new TurnUsage();
+    for (const message of out) turn.add(message);
+    expect(turn.toAcp()).toEqual({ inputTokens: 5, outputTokens: 7, cachedReadTokens: 90, totalTokens: 102 });
   });
 
   test('reports an error state, and stops when cancelled', async () => {

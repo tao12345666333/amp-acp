@@ -31,6 +31,23 @@ function normalize(message: ApiMessage): ExportedThreadMessage {
   };
 }
 
+interface ApiUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheCreationInputTokens: number | null;
+  cacheReadInputTokens: number | null;
+}
+
+/** Rewrite the API's token counts into the stream-JSON shape the turn totals expect. */
+function toStreamUsage(usage: ApiUsage) {
+  return {
+    input_tokens: usage.inputTokens,
+    output_tokens: usage.outputTokens,
+    cache_creation_input_tokens: usage.cacheCreationInputTokens ?? 0,
+    cache_read_input_tokens: usage.cacheReadInputTokens ?? 0,
+  };
+}
+
 /** Client for Amp's public API (https://ampcode.com/api/external) using a personal access token. */
 export class AmpApi {
   /** Cursors of the last two pages read per thread; undefined is the first page. */
@@ -218,7 +235,12 @@ export function createApiTransport(api: AmpApi, intervalMs = 2_000): AmpTranspor
           for (const block of fresh) if (block.tool_use_id) sentResults.add(block.tool_use_id);
           if (message.role === 'assistant') sent.add(id);
           if (fresh.length === 0) continue;
-          yield { type: message.role, session_id: threadId, message: { id, content: fresh } as AmpStreamMessage['message'] };
+          const usage = (message as { usage?: ApiUsage }).usage;
+          yield {
+            type: message.role,
+            session_id: threadId,
+            message: { id, content: fresh, ...(usage ? { usage: toStreamUsage(usage) } : {}) } as AmpStreamMessage['message'],
+          };
         }
         const state = thread.agentState;
         const settled = postedAt > 0 && state && state.state !== 'working' && time(state.updatedAt) > postedAt;

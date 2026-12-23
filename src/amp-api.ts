@@ -190,6 +190,7 @@ export function createApiTransport(api: AmpApi, intervalMs = 2_000): AmpTranspor
       if (content?.some((block) => block.type === 'image')) {
         throw new Error('Images are not supported yet for orbs started through the Amp API');
       }
+      const startedAt = Date.now();
       let threadId: string;
       let sentId: string | undefined;
       if (typeof options.continue === 'string') {
@@ -210,20 +211,18 @@ export function createApiTransport(api: AmpApi, intervalMs = 2_000): AmpTranspor
 
       const sent = new Set<string>();
       const sentResults = new Set<string>();
-      /** Messages up to and including the prompt. */
-      const known = new Set<string>();
       let postedAt = 0;
+      let answered = false;
       for (;;) {
         const thread = await api.thread(threadId, signal);
         const messages = await api.tail(threadId, signal);
         const start = messages.findIndex((message) => sentId ? message.protocolMessageID === sentId : message.role === 'user');
         const own = messages[start] as (ExportedThreadMessage & { createdAt?: string }) | undefined;
-        // A long turn can push the prompt out of the tail; its replies are then already known by id.
-        const replies = own ? messages.slice(start + 1) : postedAt > 0 ? messages.filter((message) => !known.has(String(message.protocolMessageID))) : [];
-        if (own && postedAt === 0) {
-          postedAt = time(own.createdAt);
-          for (const message of messages.slice(0, start + 1)) known.add(String(message.protocolMessageID));
-        }
+        if (own && postedAt === 0) postedAt = time(own.createdAt);
+        // A busy thread queues the prompt, so work Amp is still finishing is reported until it is answered.
+        const isReply = (message: ExportedThreadMessage, index: number) => own ? index > start : postedAt > 0;
+        const replies = messages.filter((message, index) =>
+          isReply(message, index) || time((message as { createdAt?: string }).createdAt) > startedAt);
         let complete = true;
         for (const message of replies) {
           if ((message as { state?: unknown }).state) { complete = false; break; }
@@ -233,7 +232,10 @@ export function createApiTransport(api: AmpApi, intervalMs = 2_000): AmpTranspor
             ? sent.has(id) ? [] : blocks
             : blocks.filter((block) => block.type === 'tool_result' && block.tool_use_id && !sentResults.has(block.tool_use_id));
           for (const block of fresh) if (block.tool_use_id) sentResults.add(block.tool_use_id);
-          if (message.role === 'assistant') sent.add(id);
+          if (message.role === 'assistant') {
+            sent.add(id);
+            if (isReply(message, messages.indexOf(message))) answered = true;
+          }
           if (fresh.length === 0) continue;
           const usage = (message as { usage?: ApiUsage }).usage;
           yield {
@@ -248,7 +250,7 @@ export function createApiTransport(api: AmpApi, intervalMs = 2_000): AmpTranspor
           yield { type: 'result', subtype: 'error_during_execution', is_error: true, session_id: threadId, error: 'Amp stopped this turn on an error. Open the thread in Amp for details.' };
           return;
         }
-        if (settled && complete && sent.size > 0) {
+        if (settled && complete && answered) {
           yield { type: 'result', subtype: 'success', is_error: false, session_id: threadId };
           return;
         }

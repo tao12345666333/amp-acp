@@ -4,7 +4,7 @@ import type { AmpStreamMessage } from './amp-transport.js';
 import { TurnUsage } from './turn-usage.js';
 
 const T = 'T-00000000-0000-4000-8000-000000000001';
-const at = (seconds: number) => new Date(1_800_000_000_000 + seconds * 1000).toISOString();
+const at = (seconds: number) => new Date(1_700_000_000_000 + seconds * 1000).toISOString();
 const text = (id: string, role: string, value: string, seconds: number, blockState = 'complete') =>
   ({ messageID: id, role, createdAt: at(seconds), content: [{ type: 'text', text: value, ...(role === 'assistant' ? { blockState } : {}) }] });
 
@@ -81,6 +81,20 @@ describe('API transport', () => {
       { state: 'idle', stateAt: 500, messages: [mine, ...many] },
     ]);
     expect(said(await run(api, { continue: T }))).toEqual(many.map((_, i) => `m${i}`));
+  });
+
+  test('shows work Amp is still finishing while the prompt is queued', async () => {
+    const now = Math.round((Date.now() - 1_700_000_000_000) / 1000);
+    const old = text('a0', 'assistant', 'old answer', now - 60);
+    const busy = text('a1', 'assistant', 'still busy', now + 5);
+    const { api } = fakeApi([
+      { state: 'working', stateAt: now - 90, messages: [old] },
+      { state: 'working', stateAt: now - 90, messages: [old, busy] },
+      { state: 'idle', stateAt: now + 6, messages: [old, busy] },
+      { state: 'idle', stateAt: now + 8, messages: [old, busy, text('mine', 'user', 'hi', now + 7)] },
+      { state: 'idle', stateAt: now + 10, messages: [old, busy, text('mine', 'user', 'hi', now + 7), text('a2', 'assistant', 'your answer', now + 9)] },
+    ]);
+    expect(said(await run(api, { continue: T }))).toEqual(['still busy', 'your answer']);
   });
 
   test('reports finished and failed tools once', async () => {

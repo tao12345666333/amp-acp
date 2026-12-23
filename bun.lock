@@ -6,7 +6,7 @@
       "name": "amp-acp",
       "dependencies": {
         "@agentclientprotocol/sdk": "2.4.0",
-        "@ampcode/sdk": "0.1.0-20261028101623-g93a0da1",
+        "@ampcode/sdk": "0.1.0-20261214041953-g9bcd78d",
       },
       "devDependencies": {
         "@types/bun": "^1.2.5",
@@ -17,19 +17,19 @@
   "packages": {
     "@agentclientprotocol/sdk": ["@agentclientprotocol/sdk@2.4.0", "", { "peerDependencies": { "@modelcontextprotocol/server": "^2.4.0", "zod": "^3.25.76 || ^4.0.0" }, "optionalPeers": ["@modelcontextprotocol/server"] }, "sha512-7qJ8nnyj7WesC5ve185ioTpB2/svQoeGV4HA4nLEhgDUrcmBe54/08VcXc/oL4p14tDbxxECZzdYmUYQ+4l+Wg=="],
 
-    "@ampcode/cli": ["@ampcode/cli@0.0.1794672034-g01d6fa", "", { "optionalDependencies": { "@ampcode/cli-darwin-arm64": "0.0.1794672034-g01d6fa", "@ampcode/cli-darwin-x64": "0.0.1794672034-g01d6fa", "@ampcode/cli-linux-arm64": "0.0.1794672034-g01d6fa", "@ampcode/cli-linux-x64": "0.0.1794672034-g01d6fa", "@ampcode/cli-win32-x64": "0.0.1794672034-g01d6fa" }, "bin": { "amp": "bin/amp.exe" } }, "sha512-4DjYK+ZzbyjTGR8NEwhM9V+5GAVaFexm8J3EA8v2XYzpOS+Sr/79lqv8+gsgbXpW6Xg2tqo38udBaAH7g9zFAA=="],
+    "@ampcode/cli": ["@ampcode/cli@0.0.1797998449-g2bdac0", "", { "optionalDependencies": { "@ampcode/cli-darwin-arm64": "0.0.1797998449-g2bdac0", "@ampcode/cli-darwin-x64": "0.0.1797998449-g2bdac0", "@ampcode/cli-linux-arm64": "0.0.1797998449-g2bdac0", "@ampcode/cli-linux-x64": "0.0.1797998449-g2bdac0", "@ampcode/cli-win32-x64": "0.0.1797998449-g2bdac0" }, "bin": { "amp": "bin/amp.exe" } }, "sha512-OOXOLxMpMJlyNFMLrlqB9kDzIjNGz0aF/JhVuY8/0mBStNE2lNbl8Cr6y97plulrycM8f3J42BF4BChUIOXkaQ=="],
 
-    "@ampcode/cli-darwin-arm64": ["@ampcode/cli-darwin-arm64@0.0.1794672034-g01d6fa", "", { "os": "darwin", "cpu": "arm64" }, "sha512-m/a2bSDVYObm7+2Pz6F4He3607l7ESm5Uz0hio4ZgaC+VsJsofr5u52y3MPQDD+BKzXaIj7AnCVt0GayhTTxlg=="],
+    "@ampcode/cli-darwin-arm64": ["@ampcode/cli-darwin-arm64@0.0.1797998449-g2bdac0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-Ga1j+O7ES300aDmLsfY1bA8FSiCJ1bBNFWA7lxy5wx/e7/jKP3wpiaw/sVv1X2/TISCPwz2vv0AapLKZFTdvSA=="],
 
-    "@ampcode/cli-darwin-x64": ["@ampcode/cli-darwin-x64@0.0.1794672034-g01d6fa", "", { "os": "darwin", "cpu": "x64" }, "sha512-odzOAi1pxGqnX8E6xZRJl+JXVsotOXwEf520ZW6cfard6vt6n93RkhEIaJHcsa8zul4dfCoVTsBc/z5AL4jM+w=="],
+    "@ampcode/cli-darwin-x64": ["@ampcode/cli-darwin-x64@0.0.1797998449-g2bdac0", "", { "os": "darwin", "cpu": "x64" }, "sha512-foK28gcjtsEUFFBN/SGuD1Jt87l84pdhbNRS1el94k3nO44cncgLjUUuroGXVfBqH839i5GylUnly1fazncDbw=="],
 
-    "@ampcode/cli-linux-arm64": ["@ampcode/cli-linux-arm64@0.0.1794672034-g01d6fa", "", { "os": "linux", "cpu": "arm64" }, "sha512-fkkzCPu4Nd0P/fmfICfxHAoDsS58OhG1hDMCjgeAECEA0FqV3h6nem/nbOJ7OAjjv9n9JpipQGFRfXVg++3JBQ=="],
+    "@ampcode/cli-linux-arm64": ["@ampcode/cli-linux-arm64@0.0.1797998449-g2bdac0", "", { "os": "linux", "cpu": "arm64" }, "sha512-xah/CQMEN5zrue1USboQnehuDADZmF4Eax+5w/0yIWccmexe4of3OK3cZugFoLHpG0PjlwUZbpCsjG/inZfOig=="],
 
-    "@ampcode/cli-linux-x64": ["@ampcode/cli-linux-x64@0.0.1794672034-g01d6fa", "", { "os": "linux", "cpu": "x64" }, "sha512-dmtKIAisLCGK3ZaktiZHNPII2QQl4vvlHP1elbiygKWh1w2aGz/yTfx5OpE+iqiCecZe6igrurRlPbdLpKIMeQ=="],
+    "@ampcode/cli-linux-x64": ["@ampcode/cli-linux-x64@0.0.1797998449-g2bdac0", "", { "os": "linux", "cpu": "x64" }, "sha512-+TXuX8Qv82Fflw9/NYXExHZMIAnaHW5TM/wDbUn/147WePT0GVNGAGaj4NB0iSzsuq7hh3xGSbcm65XrRVnUvA=="],
 
-    "@ampcode/cli-win32-x64": ["@ampcode/cli-win32-x64@0.0.1794672034-g01d6fa", "", { "os": "win32", "cpu": "x64" }, "sha512-yipmEefnQjB+/Ye3zi5Iefh30fn5un9GPokfzkyLi+BIVhZLBBo4HneRkwznJGLHEJvxNeMuYCDSTGeB1RhleA=="],
+    "@ampcode/cli-win32-x64": ["@ampcode/cli-win32-x64@0.0.1797998449-g2bdac0", "", { "os": "win32", "cpu": "x64" }, "sha512-6aHy/p84zvftBtIEwLMsgFp2XqiK9gn1DDnSvNZVD5ck4JNsr/GDL5Bt3Y9ZxqW396Vpa1VEnWKzWej3AgpOeQ=="],
 
-    "@ampcode/sdk": ["@ampcode/sdk@0.1.0-20261028101623-g93a0da1", "", { "dependencies": { "@ampcode/cli": "latest", "zod": "^3.23.8" }, "bin": { "amp-sdk": "bin/amp-sdk.js" } }, "sha512-4jVyfZ26ohaQWvSpZF/NhXIcnMoFXzPNIv9y+W0rGHiATmyj/TqSx4mYIGcAWw5BtSb4JkHR37NTV4fBU4jNYQ=="],
+    "@ampcode/sdk": ["@ampcode/sdk@0.1.0-20261214041953-g9bcd78d", "", { "dependencies": { "@ampcode/cli": "latest", "zod": "^3.23.8" }, "bin": { "amp-sdk": "bin/amp-sdk.js" } }, "sha512-0AzBXwQMBvE2p31xSFNQNbqhPXfzlIx4iUUdhdQGCCf8gSeQPZ+eJzio5vfBCrKnO3w+ukQ+eiiy8wQzTmIoAw=="],
 
     "@types/bun": ["@types/bun@1.3.8", "", { "dependencies": { "bun-types": "1.3.8" } }, "sha512-3LvWJ2q5GerAXYxO2mffLTqOzEu5qnhEAlh48Vnu8WQfnmSwbgagjGZV6BoHKJztENYEDn6QmVd949W4uESRJA=="],
 

@@ -104,6 +104,30 @@ export async function exportThreadMessages(
   return thread.messages;
 }
 
+/** Rewrite native tool results into the stream-JSON content shape. */
+export function toStreamContent(content: unknown): unknown {
+  return Array.isArray(content)
+    ? content.flatMap((block: unknown) => {
+      if (
+        !block || typeof block !== 'object' ||
+        !('type' in block) || block.type !== 'tool_result' || !('toolUseID' in block)
+      ) return [block];
+      if (typeof block.toolUseID !== 'string' || !block.toolUseID || !('run' in block)) return [];
+      const run = block.run;
+      if (
+        !run || typeof run !== 'object' ||
+        !('status' in run) || run.status !== 'done' || !('result' in run)
+      ) return [];
+      return [{
+        type: 'tool_result',
+        tool_use_id: block.toolUseID,
+        content: typeof run.result === 'string' ? run.result : JSON.stringify(run.result) ?? '',
+        is_error: false,
+      }];
+    })
+    : content;
+}
+
 /**
  * Convert exported thread messages into ACP session/update notifications.
  * Native exported tool results differ from the stream-JSON content shape, and
@@ -124,26 +148,7 @@ export function historyToNotifications(
         ? String(message.messageId)
         : '';
     const id = nativeId || legacyId || undefined;
-    const content = Array.isArray(message.content)
-      ? message.content.flatMap((block: unknown) => {
-        if (
-          !block || typeof block !== 'object' ||
-          !('type' in block) || block.type !== 'tool_result' || !('toolUseID' in block)
-        ) return [block];
-        if (typeof block.toolUseID !== 'string' || !block.toolUseID || !('run' in block)) return [];
-        const run = block.run;
-        if (
-          !run || typeof run !== 'object' ||
-          !('status' in run) || run.status !== 'done' || !('result' in run)
-        ) return [];
-        return [{
-          type: 'tool_result',
-          tool_use_id: block.toolUseID,
-          content: typeof run.result === 'string' ? run.result : JSON.stringify(run.result) ?? '',
-          is_error: false,
-        }];
-      })
-      : message.content;
+    const content = toStreamContent(message.content);
     notifications.push(
       ...toAcpNotifications(
         { type: message.role, message: { id, content } },

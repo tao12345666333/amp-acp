@@ -52,6 +52,16 @@ describe('session list, delete, and close', () => {
     });
   }
 
+  it('starts new sessions on an orb when that is the configured default', async () => {
+    process.env.AMP_ACP_DEFAULT_EXECUTOR = 'orb';
+    try {
+      const session = await createAgent().newSession({ cwd: '/tmp', mcpServers: [] });
+      expect(session.configOptions?.find((option) => option.id === 'execution-environment')?.currentValue).toBe('orb');
+    } finally {
+      delete process.env.AMP_ACP_DEFAULT_EXECUTOR;
+    }
+  });
+
   it('lists a new session before its first prompt and after the turn completes', async () => {
     const agent = createAgent();
     await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });

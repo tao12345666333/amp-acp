@@ -112,6 +112,7 @@ Clients that advertise `clientCapabilities.auth.terminal: true` receive a standa
 - **Reasoning effort** — pick one of the efforts the selected model supports through the ACP config options; amp-acp passes it as `--effort <value>` when Amp creates the thread
 - **Prompt queue** — concurrent prompts for one session are serialized, and `session/cancel` cancels both the active turn and queued prompts
 - **Experimental ACP v2** — set `AMP_ACP_PROTOCOL=v2` to serve the v2 draft instead of v1. The bridge returns `messageId` immediately, streams `state_update` transitions, and translates v1 plan and tool-call updates to v2 shapes
+- **Orbs through the Amp API** — set `AMP_ACP_API_TOKEN_FILE` to run Orb turns through Amp's public API instead of the Amp CLI. See [Orbs through the Amp API](#orbs-through-the-amp-api)
 - **Steering extension** — clients that support `_amp/session/steer` can add a message to a running session; it is delivered as the next turn
 - **Slash commands** — `/init` generates an `AGENTS.md`; Amp's built-in `/review`, `/ship`, `/update-base`, and `/refactor-commits` prompts are advertised and passed through unchanged
 - **Conversation continuity** — Thread context is preserved across multiple prompts within a session
@@ -174,6 +175,27 @@ By default, Amp infers the project from the Git remotes of the directory supplie
 Permissions, MCP servers, skills, and enabled tools supplied by the local client do not apply inside an Orb. Configure them on the Amp project instead. Authentication must have access to Amp Orbs and to the selected project.
 
 A gated live end-to-end test exercises this path against a real Amp account: `AMP_ACP_ORB_LIVE_E2E=1 bun run test:e2e:orb`. It creates a session in this repository, switches the execution environment to Orb, and runs one turn with Amp's default model. It consumes Amp credits and requires orb access to the project inferred from the git remote.
+
+Set `AMP_ACP_DEFAULT_EXECUTOR=orb` to start new sessions on an Orb without selecting it each time.
+
+#### Orbs through the Amp API
+
+By default an Orb turn needs an Amp CLI that may start Orbs. On some machines it may not: on an [Amp Box](https://ampcode.com/docs/boxes), the CLI uses the Box's built-in credential, which can only start threads on the Box itself. Point `AMP_ACP_API_TOKEN_FILE` at a file holding a personal access token to use [Amp's public API](https://ampcode.com/api/external) instead:
+
+```sh
+AMP_ACP_API_TOKEN_FILE=~/.config/amp-acp/token AMP_ACP_DEFAULT_EXECUTOR=orb amp-acp
+```
+
+The token needs the scopes `amp.api:threads:write`, `amp.api:threads.meta:read`, and `amp.api:threads.contents:read`, plus `amp.api:projects:read` to find the project for a repository. It is read from the file for each request, so it can be replaced without a restart, and it stays out of the process environment. Local sessions still use the Amp CLI.
+
+Differences from the CLI route:
+
+- Replies arrive per complete message, checked every 2 seconds, not per token.
+- Cancelling stops following the turn. The Orb keeps working, because the API has no call to stop it.
+- Image prompts are rejected with an error.
+- The API reports no token usage, so `PromptResponse.usage` and `usage_update` are not sent.
+- The project is the Amp project whose repository matches the `origin` remote; without a match the Orb starts without a project. `AMP_ACP_ORB_PROJECT` overrides this.
+- `session/load` history is also read through the API.
 
 ### Continuing the latest thread on session start
 

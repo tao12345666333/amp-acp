@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- Run Orb turns through Amp's public API with a personal access token (`AMP_ACP_API_TOKEN_FILE`), for machines where the Amp CLI cannot start Orbs, such as Amp Boxes.
+- Start new sessions on an Orb with `AMP_ACP_DEFAULT_EXECUTOR=orb`.
+
 ### Fixed
 
 - Apply the selected reasoning effort. amp-acp sent it as `--features effort:<value>`, which Amp ignores; it now passes `--effort <value>` with `--model` when Amp creates the thread.

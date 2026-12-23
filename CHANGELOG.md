@@ -5,6 +5,8 @@
 ### Added
 
 - Report turns that Amp starts by itself (schedules, GitHub events, subagents, messages from another Amp client) through the experimental ACP v2 bridge. Opt in with `AMP_ACP_LIVE_FOLLOW=1`.
+- Run Orb turns through Amp's public API with a personal access token (`AMP_ACP_API_TOKEN_FILE`), for machines where the Amp CLI cannot start Orbs, such as Amp Boxes.
+- Start new sessions on an Orb with `AMP_ACP_DEFAULT_EXECUTOR=orb`.
 
 ### Fixed
 

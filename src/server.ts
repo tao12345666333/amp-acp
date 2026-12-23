@@ -1,3 +1,4 @@
+import { ampApiFromEnv, createApiHistoryExporter, createApiTransport } from './amp-api.js';
 import {
   RequestError,
   type InitializeRequest,
@@ -492,12 +493,13 @@ export class AmpAcpAgent {
     transport = createAmpTransport(),
     options: AmpAcpAgentOptions = {},
   ) {
+    const api = ampApiFromEnv();
     this.client = client;
     this.transport = transport;
-    this.orbTransport = options.orbTransport ?? createAmpTransport('sdk');
+    this.orbTransport = options.orbTransport ?? (api ? createApiTransport(api) : createAmpTransport('sdk'));
     this.threadStore = options.threadStore ?? new FileThreadMappingStore();
     this.setThreadArchived = options.setThreadArchived ?? setAmpThreadArchived;
-    this.exportThread = options.exportThread ?? exportThreadHistory;
+    this.exportThread = options.exportThread ?? (api ? createApiHistoryExporter(api) : exportThreadHistory);
     this.replayRetry = options.replayRetry ?? { attempts: 5, delayMs: 2000 };
     this.discoverPluginModes = options.discoverPluginModes ?? discoverPluginModesFromDir;
     this.discoverModels = options.discoverModels ?? discoverModelsFromCli;
@@ -573,7 +575,7 @@ export class AmpAcpAgent {
       models: this.discoverModels(cwd),
       agentModes: this.discoverPluginModes(cwd).map(agentModeToModel),
       effort: 'auto',
-      executor: 'local',
+      executor: process.env.AMP_ACP_DEFAULT_EXECUTOR === 'orb' ? 'orb' : 'local',
       mcpConfig,
       cwd,
       mcpStatuses: new Map(),

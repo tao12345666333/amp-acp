@@ -112,6 +112,7 @@ Clients that advertise `clientCapabilities.auth.terminal: true` receive a standa
 - **Reasoning effort** — pick one of the efforts the selected model supports through the ACP config options; amp-acp passes it as `--effort <value>` when Amp creates the thread
 - **Prompt queue** — concurrent prompts for one session are serialized, and `session/cancel` cancels both the active turn and queued prompts
 - **Experimental ACP v2** — set `AMP_ACP_PROTOCOL=v2` to serve the v2 draft instead of v1. The bridge returns `messageId` immediately, streams `state_update` transitions, and translates v1 plan and tool-call updates to v2 shapes
+- **Live threads (ACP v2)** — set `AMP_ACP_LIVE_FOLLOW=1` to see turns that Amp starts itself, such as schedules, GitHub events, or messages from another Amp client, as they happen. See [Live threads](#live-threads)
 - **Steering extension** — clients that support `_amp/session/steer` can add a message to a running session; it is delivered as the next turn
 - **Slash commands** — `/init` generates an `AGENTS.md`; Amp's built-in `/review`, `/ship`, `/update-base`, and `/refactor-commits` prompts are advertised and passed through unchanged
 - **Conversation continuity** — Thread context is preserved across multiple prompts within a session
@@ -329,6 +330,22 @@ The v2 adapter keeps the existing session, model, queue, and Amp transport behav
 - `session/resume`, `session/close`, `session/list`, and `session/set_config_option` forward to the existing implementation. Listing discovers adapter-persisted sessions, with working-directory filtering, titles, timestamps, and cursor pagination; it does not enumerate all Amp account threads.
 
 v1 remains the default and is unchanged for Zed, Lody, and other clients that negotiate ACP v1. The v2 adapter is a compatibility bridge, not yet a native v2 implementation: Amp's internal queue and cancellation still drive turns, and there is no v2-native steering or persisted plan identity. The v2 bridge does not register or advertise the v1 `amp-acp/thread-lifecycle` and `amp-acp/steering` extensions. Execution failures use its existing error-notice and idle-state path with stop reason `refusal`; `session/prompt` still returns a `messageId` immediately.
+
+#### Live threads
+
+An Amp thread can start working without the ACP client: on a schedule, from a GitHub event or a subagent, or because someone sent a message from the Amp web app. ACP v2 allows `session/update` outside a prompt, so the bridge can report that work:
+
+```sh
+AMP_ACP_PROTOCOL=v2 AMP_ACP_LIVE_FOLLOW=1 amp-acp
+```
+
+- A session is followed once it has an Amp thread: after `session/resume`, or after its first turn.
+- Changes are detected with `amp threads list`, one call for all sessions, every 4 seconds (`AMP_ACP_FOLLOW_INTERVAL_MS`, minimum 2000). `amp threads export` runs for a thread only when it changed or is still running.
+- The turn is reported as `state_update` `running`, the new messages and tool calls, then `idle`, or `requires_action` when Amp waits for approval.
+- Messages sent from elsewhere arrive as a quoted agent message, because clients drop user messages they did not send.
+- `state_update` carries `background: [{ "type": "amp_thread_watch" }]` while a session is followed, so clients that close idle sessions can keep this one open.
+
+Off by default. Text arrives per complete message, not per token, and a very large thread is read less often because its export takes longer.
 
 ## MCP Configuration Passthrough
 

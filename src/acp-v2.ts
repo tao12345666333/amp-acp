@@ -70,6 +70,11 @@ export function toAcpV2Update(update: SessionUpdate): v2.SessionUpdate {
           entries: update.entries,
         },
       } as unknown as v2.SessionUpdate;
+    case 'config_option_update':
+      return {
+        ...update,
+        configOptions: toAcpV2ConfigOptions(update.configOptions),
+      } as unknown as v2.SessionUpdate;
     default:
       return update as unknown as v2.SessionUpdate;
   }

@@ -56,12 +56,14 @@ interface AmpMessage {
 export interface AcpConversionState {
   /** TodoWrite tool-call IDs whose tool results should not surface separately. */
   todoToolCallIds: Set<string>;
+  /** Tool-call IDs of direct MCP calls, whose results carry a JSON-encoded content array. */
+  mcpToolCallIds: Set<string>;
   /** Signature of the last emitted plan, used to suppress identical updates. */
   lastPlanSignature?: string;
 }
 
 export function createAcpConversionState(): AcpConversionState {
-  return { todoToolCallIds: new Set() };
+  return { todoToolCallIds: new Set(), mcpToolCallIds: new Set() };
 }
 
 export function toAcpNotifications(
@@ -127,13 +129,16 @@ export function toAcpNotifications(
             }
           } else {
             const metadata = toolCallMetadata(chunk.name, chunk.input);
+            const mcp = parseMcpToolName(chunk.name);
+            if (mcp) state?.mcpToolCallIds.add(chunk.id);
             update = {
               toolCallId: chunk.id,
               sessionUpdate: 'tool_call' as const,
               name: chunk.name,
               rawInput: safeJson(chunk.input),
               status: 'in_progress' as const,
-              title: metadata.title,
+              title: mcp ? mcp.tool : metadata.title,
+              ...(mcp ? { _meta: { amp: { mcpServer: mcp.server, mcpTool: mcp.tool } } } : {}),
               kind: metadata.kind,
               locations: metadata.locations.length > 0 ? metadata.locations : undefined,
               content: toolCallDiff(chunk.name, chunk.input),
@@ -146,12 +151,17 @@ export function toAcpNotifications(
           update = null;
         } else {
           state?.todoToolCallIds.delete(chunk.tool_use_id);
+          const mcpContent = state?.mcpToolCallIds.delete(chunk.tool_use_id) && !chunk.is_error
+            ? mcpResultContent(chunk.content)
+            : null;
           update = {
             toolCallId: chunk.tool_use_id,
             sessionUpdate: 'tool_call_update' as const,
             status: chunk.is_error ? ('failed' as const) : ('completed' as const),
-            content: toAcpContentArray(chunk.content, chunk.is_error),
-            rawOutput: chunk.content,
+            content: toAcpContentArray(mcpTextContent(mcpContent) ?? chunk.content, chunk.is_error),
+            // Amp's stream carries only the MCP content array, so this is all of
+            // the CallToolResult we can forward (structuredContent is not in it).
+            rawOutput: mcpContent ? { content: mcpContent } : chunk.content,
           };
         }
         break;
@@ -336,6 +346,9 @@ function nestedCommandValue(value: unknown, depth: number): string | undefined {
   return undefined;
 }
 
+const MCP_TOOL_PREFIX = 'mcp__';
+const MCP_TOOL_SEPARATOR = '__';
+
 function toolKind(name: string): ToolKind {
   switch (name) {
     case 'Read':
@@ -364,7 +377,7 @@ function toolKind(name: string): ToolKind {
     case 'Task':
       return 'think';
     default:
-      return name.startsWith('mcp__') ? 'fetch' : 'other';
+      return name.startsWith(MCP_TOOL_PREFIX) ? 'fetch' : 'other';
   }
 }
 
@@ -442,6 +455,37 @@ function truncateSingleLine(value: string, maxLength: number): string {
   const singleLine = value.replace(/\s+/g, ' ').trim();
   if (singleLine.length <= maxLength) return singleLine;
   return `${singleLine.slice(0, maxLength - 1)}…`;
+}
+
+/**
+ * Split Amp's direct MCP tool name `mcp__<server>__<tool>`. A server name that
+ * itself contains `__` cannot be told apart from the tool name, so the first
+ * `__` after the prefix is taken as the separator.
+ */
+function parseMcpToolName(name: string): { server: string; tool: string } | null {
+  if (!name.startsWith(MCP_TOOL_PREFIX)) return null;
+  const rest = name.slice(MCP_TOOL_PREFIX.length);
+  const split = rest.indexOf(MCP_TOOL_SEPARATOR);
+  if (split <= 0 || split + MCP_TOOL_SEPARATOR.length >= rest.length) return null;
+  return { server: rest.slice(0, split), tool: rest.slice(split + MCP_TOOL_SEPARATOR.length) };
+}
+
+/** Amp encodes a direct MCP result's content array as a JSON string. */
+function mcpResultContent(content: string | AmpContentText[]): unknown[] | null {
+  if (Array.isArray(content)) return content;
+  try {
+    const parsed: unknown = JSON.parse(content);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Text blocks of an MCP result for display, or null to show Amp's content as is. */
+function mcpTextContent(content: unknown[] | null): AmpContentText[] | null {
+  const text = content?.filter((block): block is AmpContentText =>
+    isRecord(block) && block.type === 'text' && typeof block.text === 'string') ?? [];
+  return text.length > 0 ? text : null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

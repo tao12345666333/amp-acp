@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const BINARY_PATH = path.resolve(__dirname, '../dist/amp-acp-test');
@@ -14,6 +16,7 @@ interface JsonRpcMessage {
 }
 
 let proc: ChildProcess;
+let configHome = '';
 let messageQueue: JsonRpcMessage[] = [];
 let nextId = 1;
 let buffer = '';
@@ -65,9 +68,12 @@ describe('Binary integration tests', () => {
   beforeAll(() => {
     // Scrub ambient Amp credentials: these protocol tests exercise the
     // unauthenticated paths, so the binary must not inherit a developer's or
-    // an orb's AMP_API_KEY.
+    // an orb's AMP_API_KEY. The binary also reloads a saved key from
+    // XDG_CONFIG_HOME at startup, so point that at an empty directory too.
+    configHome = mkdtempSync(path.join(os.tmpdir(), 'amp-acp-binary-config-'));
     const childEnv = { ...process.env };
     delete childEnv.AMP_API_KEY;
+    childEnv.XDG_CONFIG_HOME = configHome;
     proc = spawn(BINARY_PATH, [], {
       stdio: ['pipe', 'pipe', 'ignore'],
       env: childEnv,
@@ -90,6 +96,9 @@ describe('Binary integration tests', () => {
   afterAll(() => {
     if (proc) {
       proc.kill();
+    }
+    if (configHome) {
+      rmSync(configHome, { recursive: true, force: true });
     }
   });
 

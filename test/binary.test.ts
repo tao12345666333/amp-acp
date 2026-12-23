@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -331,4 +331,64 @@ describe('Binary integration tests', () => {
     expect(notification).toBeDefined();
     expect(notification.method).toBe('session/update');
   });
+});
+
+describe('Binary exit cleanup', () => {
+  it.each(['stdin-close', 'SIGTERM'] as const)(
+    'drops a never-used session but keeps an existing one on %s',
+    async (stop) => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'amp-acp-exit-state-'));
+      const sessionsDir = path.join(dir, 'sessions');
+      mkdirSync(sessionsDir, { recursive: true });
+      writeFileSync(
+        path.join(sessionsDir, 'S-existing-000000.json'),
+        JSON.stringify({ sessionId: 'S-existing-000000', threadId: null, cwd: '/tmp' }),
+      );
+      const env = {
+        ...process.env,
+        AMP_ACP_STATE_DIR: dir,
+        AMP_ACP_DISABLE_PLUGIN_LIST: '1',
+        AMP_ACP_DISABLE_SHOW_AGENT_OPTIONS: '1',
+      };
+      delete env.AMP_API_KEY;
+      env.XDG_CONFIG_HOME = path.join(dir, 'config');
+      const child = spawn(BINARY_PATH, [], { stdio: ['pipe', 'pipe', 'ignore'], env });
+      const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+      const lines: JsonRpcMessage[] = [];
+      let pending = '';
+      child.stdout!.on('data', (chunk: Buffer) => {
+        pending += chunk.toString();
+        const parts = pending.split('\n');
+        pending = parts.pop()!;
+        for (const part of parts) if (part.trim()) lines.push(JSON.parse(part));
+      });
+      const request = async (id: number, method: string, params: unknown) => {
+        child.stdin!.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline) {
+          const found = lines.find((line) => line.id === id);
+          if (found) return found;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        throw new Error(`no response to ${method}`);
+      };
+
+      try {
+        await request(1, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
+        const created = await request(2, 'session/new', { cwd: '/tmp', mcpServers: [] });
+        const sessionId = created.result!.sessionId as string;
+        await request(3, 'session/set_config_option', { sessionId, configId: 'permission', value: 'bypass' });
+        expect(readdirSync(sessionsDir).sort()).toEqual(['S-existing-000000.json', `${sessionId}.json`].sort());
+
+        if (stop === 'stdin-close') child.stdin!.end();
+        else child.kill('SIGTERM');
+        await exited;
+
+        expect(readdirSync(sessionsDir)).toEqual(['S-existing-000000.json']);
+      } finally {
+        child.kill('SIGKILL');
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });

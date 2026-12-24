@@ -30,7 +30,7 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.15.0",
-    "@ampcode/sdk": "0.1.0-20261214041953-g9bcd78d"
+    "@ampcode/sdk": "0.1.0-20261221041518-g6a9e35f"
   },
   "devDependencies": {
     "@types/bun": "^1.2.5",

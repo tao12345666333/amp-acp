@@ -17,6 +17,8 @@
 - Name the selected model when Amp refuses to create a thread with it. The turn error now starts with `Amp rejected the model "<model id>". Choose another model.`, followed by the original Amp error. This applies only to an explicit model selection and a failed thread creation with status 400; other errors are unchanged. ACP v1 errors and v2 error notices both carry the hint.
 - Prebuilt binary: Orb turns no longer run the `@ampcode/cli` in the opened project's `node_modules`, which may be old. They use the Amp CLI from `AMP_CLI_PATH` or `PATH`. The binary also no longer copies Amp's native binary into that project's `node_modules`.
 - Convert option ids in `config_option_update` for ACP v2 clients. The v2 bridge forwarded the v1 `id` instead of `configId`, so changing a config option could break the client's session (T3 Code failed to start the turn).
+- Drop a session created by `session/new` that never receives a prompt on `session/close` or when the adapter exits (stdin closed, `SIGINT`, or `SIGTERM`), on ACP v1 and the experimental v2 bridge. A client that fails before its first prompt no longer leaves an empty session in `session/list`. Loaded, resumed, and used sessions are kept; `session/set_config_option` alone does not count as use.
+- Stop Amp CLI processes on `session/close` and on exit through the experimental v2 bridge, as v1 already does.
 
 ### Changed
 

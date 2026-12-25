@@ -168,6 +168,36 @@ describe('ACP v2 adapter', () => {
     }
   });
 
+  it('advertises the terminal auth method only to v2 clients that declare terminal support', async () => {
+    const terminal = startClient(path.join(fixtureDir, 'auth-terminal-state'));
+    try {
+      terminal.send(1, 'initialize', {
+        protocolVersion: 2,
+        info: { name: 'v2-auth', version: '0.0.0' },
+        capabilities: { auth: { terminal: {} } },
+      });
+      const initialized = await terminal.waitFor((message) => message.id === 1);
+      expect(initialized.result?.authMethods).toEqual([
+        expect.objectContaining({ type: 'terminal', methodId: 'setup', args: ['--setup'] }),
+      ]);
+    } finally {
+      await stopProcess(terminal.process);
+    }
+
+    const plain = startClient(path.join(fixtureDir, 'auth-plain-state'));
+    try {
+      plain.send(1, 'initialize', {
+        protocolVersion: 2,
+        info: { name: 'v2-auth', version: '0.0.0' },
+        capabilities: {},
+      });
+      const initialized = await plain.waitFor((message) => message.id === 1);
+      expect(initialized.result?.authMethods).toEqual([]);
+    } finally {
+      await stopProcess(plain.process);
+    }
+  });
+
   it('reports a turn Amp started by itself when live follow is on', async () => {
     const threadFile = path.join(fixtureDir, 'live-thread.json');
     const threadId = 'T-01a03c00-e608-7007-8181-5c1cc56757be';

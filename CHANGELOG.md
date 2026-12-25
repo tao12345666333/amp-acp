@@ -19,6 +19,7 @@
 - Convert option ids in `config_option_update` for ACP v2 clients. The v2 bridge forwarded the v1 `id` instead of `configId`, so changing a config option could break the client's session (T3 Code failed to start the turn).
 - Drop a session created by `session/new` that never receives a prompt on `session/close` or when the adapter exits (stdin closed, `SIGINT`, or `SIGTERM`), on ACP v1 and the experimental v2 bridge. A client that fails before its first prompt no longer leaves an empty session in `session/list`. Loaded, resumed, and used sessions are kept; `session/set_config_option` alone does not count as use.
 - Stop Amp CLI processes on `session/close` and on exit through the experimental v2 bridge, as v1 already does.
+- Advertise the terminal auth method to ACP v2 clients that declare terminal support. The v2 bridge passed the v2 capability object straight to the v1 agent, which tests `auth.terminal === true`; v2 clients send `auth: { terminal: {} }`, so `authMethods` was always empty and a signed-out client got a failed turn instead of the `--setup` login method.
 
 ### Changed
 

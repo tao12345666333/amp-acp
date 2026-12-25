@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 - 2026-12-25
+
+*Merry Christmas! Thank you to everyone who contributed, tested, and reported issues — your help is what brought amp-acp to where it is today.*
 
 ### Added
 
@@ -26,6 +28,8 @@
 - The **Reasoning Effort** option lists only the efforts the selected model supports, read from `capabilities.efforts` in `amp plugins show-agent-options --json`. *Default* and agent modes offer only `auto`. Unsupported values return an invalid-params error.
 - Changing the model, the reasoning effort, or the agent mode once the thread exists returns an invalid-params error naming all three. Amp pins the model and effort at creation and keeps the thread's model even when `threads continue` receives another `--mode`.
 - Log a warning when `AMP_ACP_CONTINUE_LATEST` makes the first turn continue an existing thread, so a selected model or effort that Amp then ignores is not silently dropped.
+- Update `@ampcode/sdk` to `0.1.0-20261221041518-g6a9e35f`.
+- Update `typescript` to 7.1.2 and `@types/bun` to 1.5.0.
 
 ### Tests
 

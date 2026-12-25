@@ -41,6 +41,10 @@ function toAcpV2ConfigOptions(
  * v2 clients advertise support by supplying an empty object where v1 clients
  * supply `true` (for example `auth.terminal`). The inner v1 agent tests those
  * booleans, so translate the shape instead of casting it across versions.
+ *
+ * Clients that probe v2 before falling back to v1 also send a v1-shaped
+ * `clientCapabilities` field, but the v2 schema does not model it and the SDK
+ * drops it before this handler runs, so only `capabilities` can be consulted.
  */
 function toV1ClientCapabilities(
   capabilities: v2.ClientCapabilities | null | undefined,

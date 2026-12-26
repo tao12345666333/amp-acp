@@ -7,6 +7,7 @@ const BINARY_PATH = path.resolve(__dirname, '../dist/amp-acp-test');
 interface InitializeParams {
   protocolVersion: number;
   clientCapabilities?: Record<string, unknown>;
+  clientInfo?: { name: string; version: string };
   info?: { name: string; version: string };
   capabilities?: Record<string, unknown>;
 }
@@ -66,6 +67,19 @@ describe('ACP protocol negotiation', () => {
       protocolVersion: 2,
       info: { name: 'negotiation-test', version: '0.0.0' },
       capabilities: {},
+    });
+    expect(response).toMatchObject({ id: 1, result: { protocolVersion: 2 } });
+    expect(response.result).toHaveProperty('capabilities');
+    expect(response.result).not.toHaveProperty('agentCapabilities');
+  });
+
+  it('selects v2 for a T3-style initialize with both v1 and v2 fields', async () => {
+    const response = await initialize(undefined, {
+      protocolVersion: 2,
+      info: { name: 't3-code', version: '0.1.18' },
+      capabilities: {},
+      clientCapabilities: { terminal: true },
+      clientInfo: { name: 't3-code', version: '0.1.18' },
     });
     expect(response).toMatchObject({ id: 1, result: { protocolVersion: 2 } });
     expect(response.result).toHaveProperty('capabilities');

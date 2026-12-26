@@ -5,7 +5,7 @@
 
 ![Screenshot](img/screenshot.png)
 
-Use [Amp](https://ampcode.com) from any [ACP](https://agentclientprotocol.com/)-compatible client. The 0.12 release keeps ACP v1 as the default and adds an opt-in experimental ACP v2 adapter. ACP v1 has been verified with [T3 Code](https://github.com/pingdotgg/t3code), [Zed](https://zed.dev), and [Lody](https://github.com/LodyAI/Lody).
+Use [Amp](https://ampcode.com) from any [ACP](https://agentclientprotocol.com/)-compatible client. amp-acp negotiates ACP v1 or the experimental ACP v2 draft from the client's `initialize` request and has been verified with [T3 Code](https://github.com/pingdotgg/t3code), [Zed](https://zed.dev), and [Lody](https://github.com/LodyAI/Lody).
 
 ## Prerequisites
 
@@ -97,7 +97,7 @@ T3 Code, Lody, and other ACP v1 clients can register the same executable as a cu
 
 Run `amp login` before starting amp-acp. The adapter and CLI share the same Amp credentials. For headless environments, `AMP_API_KEY` is also supported. `amp-acp --setup` remains available as an interactive API-key setup fallback.
 
-Clients that advertise `clientCapabilities.auth.terminal: true` receive a standard ACP terminal authentication method, which appends `--setup` to their configured agent invocation. Under `AMP_ACP_PROTOCOL=v2` the same applies to clients that advertise `capabilities.auth.terminal`. Other clients continue to receive the legacy `_meta['terminal-auth']` setup method for compatibility with Zed and other legacy clients.
+Clients that advertise `clientCapabilities.auth.terminal: true` receive a standard ACP terminal authentication method, which appends `--setup` to their configured agent invocation. Under ACP v2, the same applies to clients that advertise `capabilities.auth.terminal`. Other clients continue to receive the legacy `_meta['terminal-auth']` setup method for compatibility with Zed and other legacy clients.
 
 ![Auth Process](img/auth-process.png)
 

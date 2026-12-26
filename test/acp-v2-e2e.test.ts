@@ -68,12 +68,12 @@ async function stopProcess(process: ChildProcess): Promise<void> {
   ]);
 }
 
-function startClient(stateDir: string, env: Record<string, string> = {}) {
+function startClient(stateDir: string, env: Record<string, string | undefined> = {}) {
   const process = spawn(BINARY_PATH, [], {
     cwd: fixtureDir,
     env: {
       ...globalThis.process.env,
-      AMP_ACP_PROTOCOL: 'v2',
+      AMP_ACP_PROTOCOL: undefined,
       AMP_ACP_TRANSPORT: 'cli',
       AMP_CLI_PATH: fakeAmpPath,
       AMP_API_KEY: 'test-key',

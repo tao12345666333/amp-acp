@@ -5,7 +5,7 @@
 
 ![Screenshot](img/screenshot.png)
 
-Use [Amp](https://ampcode.com) from any [ACP](https://agentclientprotocol.com/)-compatible client. The 0.12 release keeps ACP v1 as the default and adds an opt-in experimental ACP v2 adapter. ACP v1 has been verified with [T3 Code](https://github.com/pingdotgg/t3code), [Zed](https://zed.dev), and [Lody](https://github.com/LodyAI/Lody).
+Use [Amp](https://ampcode.com) from any [ACP](https://agentclientprotocol.com/)-compatible client. amp-acp negotiates ACP v1 or the experimental ACP v2 draft from the client's `initialize` request and has been verified with [T3 Code](https://github.com/pingdotgg/t3code), [Zed](https://zed.dev), and [Lody](https://github.com/LodyAI/Lody).
 
 ## Prerequisites
 
@@ -20,7 +20,7 @@ If your editor does not inherit your shell `PATH`, set `AMP_CLI_PATH` to the abs
 
 ## Verified clients
 
-amp-acp 0.12.0 speaks ACP v1 by default. The release was exercised against a real Amp CLI in these clients; they can connect through the same stdio entry point, with no client-specific adapter build:
+These clients can connect through the same stdio entry point, with no client-specific adapter build. amp-acp negotiates ACP v1 or the experimental v2 bridge from the client's `initialize` request:
 
 | Client | How it connects | Verified ACP workflows |
 |---|---|---|
@@ -28,7 +28,7 @@ amp-acp 0.12.0 speaks ACP v1 by default. The release was exercised against a rea
 | [Zed](https://zed.dev) | External agent and ACP Registry | Sessions, MCP passthrough, image prompts, reasoning effort, slash commands, session load/resume |
 | [Lody](https://github.com/LodyAI/Lody) | Custom ACP agent | Sessions, tool calls, reasoning effort, cancellation, native cancel-then-prompt steering |
 
-The clients share the adapter's ACP v1 session lifecycle. Set `AMP_ACP_PROTOCOL=v2` to opt into the experimental ACP v2 bridge; Zed and Lody currently negotiate ACP v1.
+The adapters share the same session lifecycle implementation. Zed and Lody currently negotiate ACP v1; T3 Code 0.1.18 and newer request ACP v2. Set `AMP_ACP_PROTOCOL=v1` or `v2` to override negotiation for debugging and testing.
 
 ## Installation
 
@@ -97,7 +97,7 @@ T3 Code, Lody, and other ACP v1 clients can register the same executable as a cu
 
 Run `amp login` before starting amp-acp. The adapter and CLI share the same Amp credentials. For headless environments, `AMP_API_KEY` is also supported. `amp-acp --setup` remains available as an interactive API-key setup fallback.
 
-Clients that advertise `clientCapabilities.auth.terminal: true` receive a standard ACP terminal authentication method, which appends `--setup` to their configured agent invocation. Under `AMP_ACP_PROTOCOL=v2` the same applies to clients that advertise `capabilities.auth.terminal`. Other clients continue to receive the legacy `_meta['terminal-auth']` setup method for compatibility with Zed and other legacy clients.
+Clients that advertise `clientCapabilities.auth.terminal: true` receive a standard ACP terminal authentication method, which appends `--setup` to their configured agent invocation. Under ACP v2, the same applies to clients that advertise `capabilities.auth.terminal`. Other clients continue to receive the legacy `_meta['terminal-auth']` setup method for compatibility with Zed and other legacy clients.
 
 ![Auth Process](img/auth-process.png)
 
@@ -111,7 +111,7 @@ Clients that advertise `clientCapabilities.auth.terminal: true` receive a standa
 - **Reasoning stream** — Amp thinking blocks are streamed as ACP `agent_thought_chunk` updates. Set `AMP_ACP_DISABLE_THINKING=1` to request plain `--stream-json` output instead
 - **Reasoning effort** — pick one of the efforts the selected model supports through the ACP config options; amp-acp passes it as `--effort <value>` when Amp creates the thread
 - **Prompt queue** — concurrent prompts for one session are serialized, and `session/cancel` cancels both the active turn and queued prompts
-- **Experimental ACP v2** — set `AMP_ACP_PROTOCOL=v2` to serve the v2 draft instead of v1. The bridge returns `messageId` immediately, streams `state_update` transitions, and translates v1 plan and tool-call updates to v2 shapes
+- **Experimental ACP v2** — automatically selected when `initialize` requests protocol version 2, with no environment variable required. The bridge returns `messageId` immediately, streams `state_update` transitions, and translates v1 plan and tool-call updates to v2 shapes
 - **Live threads (ACP v2)** — set `AMP_ACP_LIVE_FOLLOW=1` to see turns that Amp starts itself, such as schedules, GitHub events, or messages from another Amp client, as they happen. See [Live threads](#live-threads)
 - **Orbs through the Amp API** — set `AMP_ACP_API_TOKEN_FILE` to run Orb turns through Amp's public API instead of the Amp CLI. See [Orbs through the Amp API](#orbs-through-the-amp-api)
 - **Steering extension** — clients that support `_amp/session/steer` can add a message to a running session; it is delivered as the next turn
@@ -337,7 +337,7 @@ Amp's built-ins require the text to reach the agent, so amp-acp passes `/review`
 
 ### Experimental ACP v2
 
-Set `AMP_ACP_PROTOCOL=v2` to serve the experimental ACP v2 draft instead of v1:
+The adapter selects the experimental ACP v2 draft when `initialize` has `protocolVersion: 2`; v1 clients keep using the existing v1 adapter. Set `AMP_ACP_PROTOCOL=v1` or `v2` to bypass negotiation when debugging or testing:
 
 ```sh
 AMP_ACP_PROTOCOL=v2 amp-acp
@@ -351,7 +351,7 @@ The v2 adapter keeps the existing session, model, queue, and Amp transport behav
 - v1 `plan` updates become v2 `plan_update`; v1 `tool_call` updates become v2 `tool_call_update`.
 - `session/resume`, `session/close`, `session/list`, and `session/set_config_option` forward to the existing implementation. Listing discovers adapter-persisted sessions, with working-directory filtering, titles, timestamps, and cursor pagination; it does not enumerate all Amp account threads.
 
-v1 remains the default and is unchanged for Zed, Lody, and other clients that negotiate ACP v1. The v2 adapter is a compatibility bridge, not yet a native v2 implementation: Amp's internal queue and cancellation still drive turns, and there is no v2-native steering or persisted plan identity. The v2 bridge does not register or advertise the v1 `amp-acp/thread-lifecycle` and `amp-acp/steering` extensions. Execution failures use its existing error-notice and idle-state path with stop reason `refusal`; `session/prompt` still returns a `messageId` immediately.
+v1 behavior is unchanged for Zed, Lody, and other clients that negotiate ACP v1. The v2 adapter is a compatibility bridge, not yet a native v2 implementation: Amp's internal queue and cancellation still drive turns, and there is no v2-native steering or persisted plan identity. The v2 bridge does not register or advertise the v1 `amp-acp/thread-lifecycle` and `amp-acp/steering` extensions. Execution failures use its existing error-notice and idle-state path with stop reason `refusal`; `session/prompt` still returns a `messageId` immediately.
 
 #### Live threads
 

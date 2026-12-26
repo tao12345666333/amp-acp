@@ -99,6 +99,38 @@ describe('session title and updatedAt', () => {
     expect(second[1]!.updatedAt).not.toBe(first[0]!.updatedAt);
   });
 
+  it('strips client instruction wrappers when deriving the session title', async () => {
+    const agent = createAgent();
+    await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });
+    const session = await agent.newSession({ cwd: '/tmp', mcpServers: [] });
+
+    await agent.prompt({
+      sessionId: session.sessionId,
+      prompt: [
+        {
+          type: 'text',
+          text: '<t3_code_instructions>\n## T3 Code interaction mode: Default\nDo not edit files.\n</t3_code_instructions>',
+        },
+        { type: 'text', text: 'Fix the login bug' },
+      ],
+    });
+
+    expect(sessionInfoUpdates(updates)[0]!.title).toBe('Fix the login bug');
+  });
+
+  it('uses a fallback title when a prompt contains only instruction wrappers', async () => {
+    const agent = createAgent();
+    await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });
+    const session = await agent.newSession({ cwd: '/tmp', mcpServers: [] });
+
+    await agent.prompt({
+      sessionId: session.sessionId,
+      prompt: [{ type: 'text', text: '<t3_code_instructions>Only rules here</t3_code_instructions>' }],
+    });
+
+    expect(sessionInfoUpdates(updates)[0]!.title).toBe('Amp session');
+  });
+
   it('truncates a long first prompt to 60 characters', async () => {
     const agent = createAgent();
     await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });

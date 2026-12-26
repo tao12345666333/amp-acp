@@ -91,13 +91,18 @@ function decodeSessionCursor(cursor: string): number | null {
   }
 }
 
+/** Leading client instruction wrappers, e.g. `<t3_code_instructions>...</t3_code_instructions>`. */
+const LEADING_INSTRUCTION_BLOCK = /^\s*<([A-Za-z0-9_-]*instructions)\b[^>]*>[\s\S]*?<\/\1\s*>/i;
+
 /** Derive a stable title from the first user turn without calling a model. */
 function titleFromPrompt(prompt: PromptRequest['prompt']): string {
-  const text = prompt
+  let text = prompt
     .flatMap((chunk) => chunk.type === 'text' ? [chunk.text] : [])
-    .join(' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+    .join(' ');
+  for (let match = LEADING_INSTRUCTION_BLOCK.exec(text); match; match = LEADING_INSTRUCTION_BLOCK.exec(text)) {
+    text = text.slice(match[0].length);
+  }
+  text = text.replace(/\s+/g, ' ').trim();
   return text ? text.slice(0, MAX_SESSION_TITLE_LENGTH).trim() : FALLBACK_SESSION_TITLE;
 }
 const PERMISSION_MODES = ['default', 'bypass'] as const;

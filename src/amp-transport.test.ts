@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
-import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -149,6 +149,34 @@ async function collect(stream: AsyncIterable<AmpStreamMessage>): Promise<AmpStre
 }
 
 describe('Amp transport', () => {
+  it('waits in closeAll until the Amp process has exited', async () => {
+    const slowExit = path.join(fixtureDir, 'fake-slow-exit.mjs');
+    const exitedPath = path.join(fixtureDir, 'slow-exit-done');
+    await writeFile(slowExit, `
+import { writeFileSync } from 'node:fs';
+process.stdin.resume();
+console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'T-01a03c00-e608-7007-8181-5c1cc56757be' }));
+process.on('SIGTERM', () => setTimeout(() => {
+  writeFileSync(process.env.EXITED_PATH, 'done');
+  process.exit(0);
+}, 200));
+`);
+    const transport = createCliTransport(process.execPath, [slowExit]);
+    const controller = new AbortController();
+    const stream = transport.execute({
+      sessionId: 'S-slow-exit',
+      prompt: 'wait',
+      options: { cwd: fixtureDir, env: { EXITED_PATH: exitedPath } },
+      signal: controller.signal,
+    })[Symbol.asyncIterator]();
+    expect((await stream.next()).value).toMatchObject({ type: 'system', subtype: 'init' });
+
+    await transport.closeAll?.();
+
+    expect(await readFile(exitedPath, 'utf8')).toBe('done');
+    controller.abort();
+  });
+
   it('accepts only durable Amp thread IDs', () => {
     expect(isAmpThreadId('T-01a03c00-e608-7007-8181-5c1cc56757be')).toBe(true);
     expect(isAmpThreadId('S-01a03c00-e608-7007-8181-5c1cc56757be')).toBe(false);

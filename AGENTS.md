@@ -11,10 +11,10 @@
 This is an ACP (Agent Client Protocol) adapter that bridges Amp Code to ACP-compatible clients like Zed.
 
 - `src/index.ts` — Entry point, redirects console to stderr (stdout reserved for ACP stream)
-- `src/run-acp.ts` — Sets up the SDK 2 ACP v1 connection using stdin/stdout JSON streams
+- `src/run-acp.ts` — Sets up the stdin/stdout JSON streams and uses the SDK protocol router to negotiate ACP v1 or v2 from `initialize`
 - `src/agent-app.ts` — Builds the SDK 2 agent app, registers the v1 agent methods, and falls through to the extension-method handler
 - `src/acp-client.ts` — Minimal client interface used by `AmpAcpAgent` and its tests; sends `session/update` notifications and custom client-bound notifications
-- `src/acp-v2.ts` — Experimental opt-in ACP v2 bridge (`AMP_ACP_PROTOCOL=v2`); translates v2 requests and updates around the existing v1 `AmpAcpAgent`. v1 remains the default
+- `src/acp-v2.ts` — Experimental ACP v2 bridge selected when the client requests v2 (`AMP_ACP_PROTOCOL=v1|v2` overrides negotiation); translates v2 requests and updates around the existing v1 `AmpAcpAgent`. v1 remains the default for v1 clients
 - `src/live-follow.ts` — Opt-in (`AMP_ACP_LIVE_FOLLOW=1`, v2 only) polling of Amp threads; reports turns the client did not start as out-of-turn updates
 - `src/server.ts` — `AmpAcpAgent` class: handles session creation, listing, deletion, and closure; drops never-used new sessions on close and shutdown; serializes prompts per session with a bounded queue, next-turn steering, and cancel semantics; advertises Amp slash commands; manages MCP config; and calls `@ampcode/sdk` (formerly `@sourcegraph/amp-sdk`)
 - `src/amp-transport.ts` — Executes Amp through the CLI or SDK and manages native thread archival; explicit model selections use `--model` and `--effort` via the CLI when the thread is created, including SDK fallback for local and Orb sessions, and continued turns omit both; image turns use CLI JSON input locally or uploaded `--attach` files for Orbs; in a compiled binary, turns the SDK would run with the working directory's `@ampcode/cli` use the CLI instead

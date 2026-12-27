@@ -192,11 +192,12 @@ if (process.argv.includes('--setup')) {
     }
   }
 
-  if (process.env.AMP_ACP_PROTOCOL?.toLowerCase() === 'v2') {
+  const protocol = process.env.AMP_ACP_PROTOCOL?.toLowerCase();
+  if (protocol === 'v2') {
     console.error('[acp] experimental ACP v2 adapter enabled');
     runAcpV2();
   } else {
-    runAcp();
+    runAcp(protocol !== 'v1');
   }
 
   process.stdin.resume();

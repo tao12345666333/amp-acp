@@ -118,8 +118,8 @@ function messageIdFor(sessionId: string): string {
  * v2 wire requests into those calls and translates the resulting v1 updates
  * back to v2.
  *
- * Enabled with `AMP_ACP_PROTOCOL=v2`; the default entry point keeps using the
- * v1 agent app so existing clients are unaffected.
+ * Selected automatically for clients that initialize with protocol version 2,
+ * or forced with `AMP_ACP_PROTOCOL=v2` for debugging and testing.
  */
 export class AcpV2Adapter {
   private readonly app: AgentApp;

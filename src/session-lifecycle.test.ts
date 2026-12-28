@@ -1,11 +1,13 @@
 import type { AcpClient } from './acp-client.js';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import type { SessionNotification } from '@agentclientprotocol/sdk/unstable';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AmpStreamMessage, AmpTransport } from './amp-transport.js';
+import type { AmpExecutionOptions, AmpStreamMessage, AmpTransport } from './amp-transport.js';
 import { AmpAcpAgent } from './server.js';
 import { FileThreadMappingStore, type ThreadMappingStore } from './thread-mapping-store.js';
+import type { AmpThreadLister } from './thread-history.js';
 
 const threadId = 'T-01234567-89ab-cdef-0123-456789abcdef';
 
@@ -136,6 +138,120 @@ describe('session list, delete, and close', () => {
     const trailing = Buffer.from('50trailing-garbage', 'utf8').toString('base64url');
     await expect(agent.listSessions({ cwd: '/tmp', cursor: trailing }))
       .rejects.toThrow('Invalid session list cursor');
+  });
+
+  it('merges Amp threads into session/list, dedupes local sessions, and filters by cwd and archive', async () => {
+    const listAmpThreads: AmpThreadLister = async () => [
+      { threadId, title: 'Duplicate external', cwd: '/tmp', updatedAt: '2026-01-04T10:00:00.000Z' },
+      { threadId: 'T-11111111-1111-4111-8111-111111111111', title: 'External A', cwd: '/tmp', updatedAt: '2026-01-02T10:00:00.000Z' },
+      { threadId: 'T-22222222-2222-4222-8222-222222222222', title: 'External B', cwd: '/other', updatedAt: '2026-01-03T10:00:00.000Z' },
+      { threadId: 'T-33333333-3333-4333-8333-333333333333', title: 'External archived', cwd: '/tmp', updatedAt: '2026-01-01T10:00:00.000Z', archived: true },
+    ];
+    const agent = new AmpAcpAgent(createClient(), fastTransport(), {
+      exportThread: async () => [],
+      replayRetry: { attempts: 1, delayMs: 0 },
+      discoverPluginModes: () => [],
+      discoverModels: () => [],
+      listAmpThreads,
+    });
+    await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });
+    const local = await agent.newSession({ cwd: '/tmp', mcpServers: [] });
+    await agent.prompt({ sessionId: local.sessionId, prompt: [{ type: 'text', text: 'Local session' }] });
+
+    const all = await agent.listSessions({});
+    expect(all.sessions.map((entry) => entry.sessionId)).toEqual([
+      local.sessionId,
+      'T-22222222-2222-4222-8222-222222222222',
+      'T-11111111-1111-4111-8111-111111111111',
+    ]);
+    expect(all.sessions.find((entry) => entry.sessionId === local.sessionId)?.title).toBe('Local session');
+
+    const cwd = await agent.listSessions({ cwd: '/tmp' });
+    expect(cwd.sessions.map((entry) => entry.sessionId)).toEqual([local.sessionId, 'T-11111111-1111-4111-8111-111111111111']);
+
+    const withArchived = await agent.listSessions({ cwd: '/tmp', archived: 'include' });
+    expect(withArchived.sessions.map((entry) => entry.sessionId)).toEqual([
+      local.sessionId,
+      'T-11111111-1111-4111-8111-111111111111',
+      'T-33333333-3333-4333-8333-333333333333',
+    ]);
+    expect(withArchived.sessions.find((entry) => entry.sessionId === 'T-33333333-3333-4333-8333-333333333333')?.archived).toBe(true);
+
+    const onlyArchived = await agent.listSessions({ archived: 'only' });
+    expect(onlyArchived.sessions.map((entry) => entry.sessionId)).toEqual(['T-33333333-3333-4333-8333-333333333333']);
+
+    const failing = new AmpAcpAgent(createClient(), fastTransport(), {
+      threadStore: new FileThreadMappingStore(stateDir),
+      exportThread: async () => [],
+      replayRetry: { attempts: 1, delayMs: 0 },
+      discoverPluginModes: () => [],
+      discoverModels: () => [],
+      listAmpThreads: async () => { throw new Error('list failed'); },
+    });
+    await failing.initialize({ protocolVersion: 1, clientCapabilities: {} });
+    const fallback = await failing.newSession({ cwd: '/tmp', mcpServers: [] });
+    expect((await failing.listSessions({})).sessions.map((entry) => entry.sessionId)).toContain(fallback.sessionId);
+  });
+
+  it('loads and continues a listed Amp thread directly by its thread ID', async () => {
+    const externalThread = 'T-abcdef12-3456-4789-8abc-def012345678';
+    const updates: SessionNotification[] = [];
+    const continued: AmpExecutionOptions[] = [];
+    const transport: AmpTransport = {
+      name: 'cli',
+      async *execute({ options }) {
+        continued.push(options);
+        yield { type: 'system', subtype: 'init', session_id: externalThread };
+        yield { type: 'result', subtype: 'success', is_error: false };
+      },
+    };
+    const agent = new AmpAcpAgent(
+      { sessionUpdate: async (notification) => { updates.push(notification); }, notify: async () => {} },
+      transport,
+      {
+        exportThread: async (threadId, cwd) => ({
+          messages: [
+            { role: 'user', protocolMessageID: 'm1', content: [{ type: 'text', text: 'earlier question' }] },
+            { role: 'assistant', protocolMessageID: 'm2', content: [{ type: 'text', text: 'earlier answer' }] },
+          ],
+          title: 'External thread',
+          updatedAt: '2026-12-28T14:00:00.000Z',
+        }),
+        replayRetry: { attempts: 1, delayMs: 0 },
+        discoverPluginModes: () => [],
+        discoverModels: () => [],
+        listAmpThreads: async () => [{ threadId: externalThread, cwd: '/tmp', title: 'External thread', updatedAt: '2026-12-28T14:00:00.000Z' }],
+      },
+    );
+    await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });
+
+    const listed = await agent.listSessions({ cwd: '/tmp' });
+    expect(listed.sessions).toEqual([{
+      sessionId: externalThread,
+      cwd: '/tmp',
+      title: 'External thread',
+      updatedAt: '2026-12-28T14:00:00.000Z',
+      archived: false,
+    }]);
+
+    const loaded = await agent.loadSession({ sessionId: externalThread, cwd: '/tmp', mcpServers: [] });
+    expect(loaded.configOptions).toBeDefined();
+    const replayed = updates
+      .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+      .map((update) => (update.update as { content: { text?: string } }).content.text);
+    expect(replayed).toContain('earlier answer');
+    const store = new FileThreadMappingStore(stateDir);
+    expect(await store.load(externalThread)).toMatchObject({
+      sessionId: externalThread,
+      threadId: externalThread,
+      cwd: '/tmp',
+      title: 'External thread',
+    });
+
+    await agent.prompt({ sessionId: externalThread, prompt: [{ type: 'text', text: 'follow up' }] });
+    expect(continued[0]?.continue).toBe(externalThread);
+    expect(await agent.extMethod('amp-acp/session/native-metadata', { sessionId: externalThread }))
+      .toMatchObject({ ampThreadId: externalThread });
   });
 
   it('deletes mappings idempotently and keeps load and resume unavailable afterwards', async () => {

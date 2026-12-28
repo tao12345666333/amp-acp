@@ -132,6 +132,22 @@ describe('FileThreadMappingStore', () => {
     await expect(store.load(sessionId)).rejects.toThrow('Invalid persisted mapping');
   });
 
+  it('persists a mapping keyed by an Amp thread ID loaded directly', async () => {
+    const store = new FileThreadMappingStore(stateDir);
+    await store.save({ sessionId: threadId, threadId, title: 'External thread', cwd: '/tmp/project' });
+
+    expect(await store.load(threadId)).toEqual({
+      sessionId: threadId,
+      threadId,
+      title: 'External thread',
+      cwd: '/tmp/project',
+    });
+    expect((await store.list()).map((mapping) => mapping.sessionId)).toEqual([threadId]);
+
+    await store.delete(threadId);
+    expect(await store.load(threadId)).toBeNull();
+  });
+
   it('rejects invalid session and thread IDs instead of creating unsafe paths or mappings', async () => {
     const store = new FileThreadMappingStore(stateDir);
 

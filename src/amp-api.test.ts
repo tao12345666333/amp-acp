@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { AmpApi, createApiTransport, repositoryKey } from './amp-api.js';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { AmpApi, createApiThreadLister, createApiTransport, repositoryKey } from './amp-api.js';
 import type { AmpStreamMessage } from './amp-transport.js';
 import { TurnUsage } from './turn-usage.js';
 
@@ -169,6 +173,61 @@ describe('API transport', () => {
     const failing = fakeApi([], { fail: 1 });
     await expect(run(failing.api, { project: 'me/repo' })).rejects.toThrow('503');
     expect(failing.calls).toHaveLength(1);
+  });
+});
+
+describe('API thread listing', () => {
+  const T1 = 'T-11111111-1111-4111-8111-111111111111';
+  const T2 = 'T-22222222-2222-4222-8222-222222222222';
+  const T3 = 'T-33333333-3333-4333-8333-333333333333';
+
+  test('lists user threads with cursor paging and filters a cwd by repository or project', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amp-api-list-'));
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:me/repo.git'], { cwd: dir });
+    const calls: string[] = [];
+    const fetcher = (async (url: string) => {
+      const parsed = new URL(url);
+      const requestPath = parsed.pathname.replace('/api/v2', '');
+      calls.push(`${requestPath}${parsed.search}`);
+      if (requestPath === '/user/threads') {
+        if (parsed.searchParams.get('cursor') === 'page2') {
+          return Response.json({
+            threads: [
+              { id: T3, title: 'Other repo', updatedAt: at(3), archived: true, repositories: [{ url: 'https://github.com/me/other' }] },
+            ],
+          });
+        }
+        return Response.json({
+          nextCursor: 'page2',
+          threads: [
+            { id: T1, title: 'Repo thread', updatedAt: at(1), repositories: [{ url: 'https://github.com/me/repo' }] },
+            { id: T2, title: 'Project thread', updatedAt: at(2), projectID: 'p1' },
+            { id: 'T-bad' },
+          ],
+        });
+      }
+      if (requestPath === '/user/projects') {
+        return Response.json({ projects: [{ id: 'p1', repository: { url: 'https://github.com/me/repo' } }] });
+      }
+      throw new Error(`unexpected ${url}`);
+    }) as unknown as typeof fetch;
+    const api = new AmpApi(() => 'secret', fetcher);
+    const lister = createApiThreadLister(api);
+    try {
+      expect(await lister(dir)).toEqual([
+        { threadId: T1, cwd: dir, title: 'Repo thread', updatedAt: at(1), archived: false },
+        { threadId: T2, cwd: dir, title: 'Project thread', updatedAt: at(2), archived: false },
+      ]);
+      expect(calls).toContain('/user/threads?limit=100&cursor=page2');
+      expect(await lister()).toEqual([
+        { threadId: T1, title: 'Repo thread', updatedAt: at(1), archived: false },
+        { threadId: T2, title: 'Project thread', updatedAt: at(2), archived: false },
+        { threadId: T3, title: 'Other repo', updatedAt: at(3), archived: true },
+      ]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -1,4 +1,4 @@
-import { ampApiFromEnv, createApiHistoryExporter, createApiTransport } from './amp-api.js';
+import { ampApiFromEnv, createApiHistoryExporter, createApiThreadLister, createApiTransport } from './amp-api.js';
 import {
   RequestError,
   type InitializeRequest,
@@ -70,7 +70,15 @@ import {
   stopReasonFromAssistant,
 } from './turn-events.js';
 import { createAcpConversionState, toAcpNotifications, type AcpConversionState } from './to-acp.js';
-import { exportThreadDetails, exportThreadHistory, historyToNotifications, type ThreadHistoryExporter } from './thread-history.js';
+import {
+  exportThreadDetails,
+  exportThreadHistory,
+  historyToNotifications,
+  listAmpThreadsFromCli,
+  type AmpThreadLister,
+  type AmpThreadSummary,
+  type ThreadHistoryExporter,
+} from './thread-history.js';
 import path from 'node:path';
 import packageJson from '../package.json';
 
@@ -320,6 +328,14 @@ function applyThreadCreationEnvironment(options: AmpExecutionOptions, executor: 
       if (runnerDir) options.runnerDir = runnerDir;
     }
   }
+}
+
+/** Opt in to merging Amp threads into `session/list`; API-backed setups do so automatically. */
+function ampThreadListingEnabled(): boolean {
+  const flag = process.env.AMP_ACP_LIST_AMP_THREADS?.trim().toLowerCase();
+  if (flag === '0' || flag === 'false' || flag === 'no') return false;
+  if (flag === '1' || flag === 'true' || flag === 'yes') return true;
+  return Boolean(process.env.AMP_ACP_API_TOKEN_FILE?.trim());
 }
 
 function isReasoningEffort(effort: string): effort is ReasoningEffort {
@@ -582,6 +598,8 @@ interface AmpAcpAgentOptions {
   discoverPluginModes?: (cwd: string) => PluginAgentMode[];
   /** Override model discovery; tests pass a stub to isolate from the Amp CLI. */
   discoverModels?: (cwd: string) => DiscoveredAmpModel[];
+  /** Override Amp thread listing for `session/list`; tests inject a stub. */
+  listAmpThreads?: AmpThreadLister;
 }
 
 export class AmpAcpAgent {
@@ -600,6 +618,7 @@ export class AmpAcpAgent {
   private replayRetry: { attempts: number; delayMs: number };
   private discoverPluginModes: (cwd: string) => PluginAgentMode[];
   private discoverModels: (cwd: string) => DiscoveredAmpModel[];
+  private listAmpThreads?: AmpThreadLister;
 
   constructor(
     client: AcpClient,
@@ -614,6 +633,8 @@ export class AmpAcpAgent {
     this.setThreadArchived = options.setThreadArchived ?? setAmpThreadArchived;
     this.renameThread = options.renameThread ?? renameAmpThread;
     this.exportThread = options.exportThread ?? (api ? createApiHistoryExporter(api) : exportThreadHistory);
+    this.listAmpThreads = options.listAmpThreads
+      ?? (ampThreadListingEnabled() ? (api ? createApiThreadLister(api) : listAmpThreadsFromCli) : undefined);
     this.replayRetry = options.replayRetry ?? { attempts: 5, delayMs: 2000 };
     this.discoverPluginModes = options.discoverPluginModes ?? discoverPluginModesFromDir;
     this.discoverModels = options.discoverModels ?? discoverModelsFromCli;
@@ -727,7 +748,7 @@ export class AmpAcpAgent {
     let session = this.sessions.get(params.sessionId);
 
     if (!session) {
-      const mapping = await this.threadStore.load(params.sessionId);
+      const mapping = await this.findMapping(params.sessionId);
       if (!mapping) {
         throw RequestError.invalidParams(undefined, `No durable Amp thread mapping for ACP session ${params.sessionId}`);
       }
@@ -913,7 +934,7 @@ export class AmpAcpAgent {
     params: ResumeSessionRequest,
     options: { replay?: (notification: SessionNotification) => Promise<void> } = {},
   ): Promise<ResumeSessionResponse> {
-    const mapping = await this.threadStore.load(params.sessionId);
+    const mapping = await this.findMapping(params.sessionId);
     if (!mapping) {
       throw RequestError.invalidParams(undefined, `No durable Amp thread mapping for ACP session ${params.sessionId}`);
     }
@@ -1039,10 +1060,50 @@ export class AmpAcpAgent {
       throw RequestError.invalidParams(undefined, `Unsupported archived filter: ${archivedFilter}`);
     }
     const mappings = await this.threadStore.list?.() ?? [];
-    const filtered = mappings.filter((mapping) =>
-      (!params.cwd || mapping.cwd === params.cwd)
-      && (archivedFilter === 'include' || (archivedFilter === 'only') === (mapping.archived === true)));
-    filtered.sort((a, b) => {
+    let ampThreads: AmpThreadSummary[] = [];
+    if (this.listAmpThreads) {
+      try {
+        ampThreads = await this.listAmpThreads(params.cwd ?? undefined);
+      } catch (e) {
+        console.error('[acp] failed to list Amp threads', e);
+      }
+    }
+    const wantedCwd = params.cwd ? path.resolve(params.cwd) : undefined;
+    const matchesArchived = (archived: boolean) =>
+      archivedFilter === 'include' || (archivedFilter === 'only') === archived;
+    const entries: (SessionInfo & { archived: boolean })[] = [];
+    const knownThreads = new Set<string>();
+    for (const mapping of mappings) {
+      knownThreads.add(mapping.threadId ?? mapping.sessionId);
+      if (wantedCwd && (!mapping.cwd || path.resolve(mapping.cwd) !== wantedCwd)) continue;
+      if (!matchesArchived(mapping.archived === true)) continue;
+      entries.push({
+        sessionId: mapping.sessionId,
+        cwd: mapping.cwd && path.isAbsolute(mapping.cwd) ? mapping.cwd : process.cwd(),
+        ...(mapping.title ? { title: mapping.title } : {}),
+        ...(mapping.updatedAt ? { updatedAt: mapping.updatedAt } : {}),
+        archived: mapping.archived === true,
+      });
+    }
+    for (const thread of ampThreads) {
+      if (knownThreads.has(thread.threadId)) continue;
+      knownThreads.add(thread.threadId);
+      if (wantedCwd && (!thread.cwd || path.resolve(thread.cwd) !== wantedCwd)) continue;
+      const archived = thread.archived === true;
+      if (!matchesArchived(archived)) continue;
+      entries.push({
+        sessionId: thread.threadId,
+        cwd: thread.cwd && path.isAbsolute(thread.cwd)
+          ? thread.cwd
+          : params.cwd && path.isAbsolute(params.cwd)
+            ? params.cwd
+            : process.cwd(),
+        ...(thread.title ? { title: thread.title } : {}),
+        ...(thread.updatedAt ? { updatedAt: thread.updatedAt } : {}),
+        archived,
+      });
+    }
+    entries.sort((a, b) => {
       const byTime = (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '');
       return byTime !== 0 ? byTime : a.sessionId.localeCompare(b.sessionId);
     });
@@ -1056,23 +1117,16 @@ export class AmpAcpAgent {
       offset = decoded;
     }
 
-    const page = filtered.slice(offset, offset + SESSION_LIST_PAGE_SIZE);
-    const sessions: SessionInfo[] = page.map((mapping) => ({
-      sessionId: mapping.sessionId,
-      cwd: mapping.cwd && path.isAbsolute(mapping.cwd) ? mapping.cwd : process.cwd(),
-      ...(mapping.title ? { title: mapping.title } : {}),
-      ...(mapping.updatedAt ? { updatedAt: mapping.updatedAt } : {}),
-      archived: mapping.archived === true,
-    }));
+    const page = entries.slice(offset, offset + SESSION_LIST_PAGE_SIZE);
     const nextOffset = offset + page.length;
     return {
-      sessions,
-      ...(nextOffset < filtered.length ? { nextCursor: encodeSessionCursor(nextOffset) } : {}),
+      sessions: page,
+      ...(nextOffset < entries.length ? { nextCursor: encodeSessionCursor(nextOffset) } : {}),
     };
   }
 
   async deleteSession(params: DeleteSessionRequest): Promise<DeleteSessionResponse> {
-    if (!isAcpSessionId(params.sessionId)) {
+    if (!isAcpSessionId(params.sessionId) && !isAmpThreadId(params.sessionId)) {
       throw RequestError.invalidParams(undefined, `Invalid ACP session ID: ${params.sessionId}`);
     }
     const session = this.sessions.get(params.sessionId);
@@ -1174,9 +1228,20 @@ export class AmpAcpAgent {
 
   /** Loads a stored session for lifecycle methods that work without loading it. */
   private async loadKnownSession(sessionId: string): Promise<AmpThreadMapping> {
-    const mapping = isAcpSessionId(sessionId) ? await this.threadStore.load(sessionId) : null;
+    if (!isAcpSessionId(sessionId) && !isAmpThreadId(sessionId)) {
+      throw RequestError.sessionNotFound(sessionId);
+    }
+    const mapping = await this.findMapping(sessionId);
     if (!mapping) throw RequestError.sessionNotFound(sessionId);
     return mapping;
+  }
+
+  /** Stored mapping, or a synthetic one when an Amp thread ID is loaded directly. */
+  private async findMapping(sessionId: string): Promise<AmpThreadMapping | null> {
+    const mapping = await this.threadStore.load(sessionId);
+    if (mapping) return mapping;
+    if (isAmpThreadId(sessionId)) return { sessionId, threadId: sessionId };
+    return null;
   }
 
   private cancelSessionTurns(s: SessionState, preserveSteering = false): void {
@@ -1718,7 +1783,7 @@ export class AmpAcpAgent {
       throw RequestError.invalidParams(undefined, 'sessionId must be a string');
     }
     const activeThreadId = this.sessions.get(params.sessionId)?.threadId ?? null;
-    const persisted = activeThreadId ? null : await this.threadStore.load(params.sessionId);
+    const persisted = activeThreadId ? null : await this.findMapping(params.sessionId);
     return {
       version: 1,
       sessionId: params.sessionId,

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import type { AmpExecutionRequest, AmpStreamMessage, AmpTransport } from './amp-transport.js';
-import { toStreamContent, type ExportedThreadMessage, type ThreadHistoryExporter } from './thread-history.js';
+import { isAmpThreadId, type AmpExecutionRequest, type AmpStreamMessage, type AmpTransport } from './amp-transport.js';
+import { toStreamContent, type AmpThreadLister, type ExportedThreadMessage, type ThreadHistoryExporter } from './thread-history.js';
 
 const PAGE_SIZE = 100;
 
@@ -9,6 +9,9 @@ export interface ApiThread {
   id: string;
   title?: string;
   updatedAt?: string;
+  archived?: boolean;
+  projectID?: string;
+  repositories?: { url?: string; dir?: string }[];
   agentState?: { state: string; updatedAt: string };
 }
 
@@ -106,6 +109,25 @@ export class AmpApi {
     return this.request<{ messageID: string }>(`/threads/${threadId}/messages`, { message }, signal);
   }
 
+  /** Lists the token owner's threads through `GET /user/threads`, following cursors. */
+  async userThreads(signal?: AbortSignal): Promise<ApiThread[]> {
+    const threads: ApiThread[] = [];
+    const seenCursors = new Set<string>();
+    let cursor: string | undefined;
+    for (;;) {
+      const query = `limit=${PAGE_SIZE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+      const page = await this.request<{ threads?: ApiThread[]; nextCursor?: string | null }>(
+        `/user/threads?${query}`,
+        undefined,
+        signal,
+      );
+      threads.push(...(page.threads ?? []));
+      cursor = page.nextCursor ?? undefined;
+      if (!cursor || seenCursors.has(cursor)) return threads;
+      seenCursors.add(cursor);
+    }
+  }
+
   thread(threadId: string, signal?: AbortSignal) {
     return this.request<ApiThread>(`/threads/${threadId}/metadata`, undefined, signal);
   }
@@ -172,6 +194,39 @@ export function createApiHistoryExporter(api: AmpApi): ThreadHistoryExporter {
       ...(thread.title ? { title: thread.title } : {}),
       ...(thread.updatedAt ? { updatedAt: thread.updatedAt } : {}),
     };
+  };
+}
+
+/** Lists Amp threads through the API, matching a cwd by its repository or project. */
+export function createApiThreadLister(api: AmpApi): AmpThreadLister {
+  return async (cwd) => {
+    const threads = await api.userThreads();
+    const valid = threads.filter((thread) => isAmpThreadId(thread.id));
+    const summarize = (thread: ApiThread, threadCwd?: string) => ({
+      threadId: thread.id,
+      ...(threadCwd ? { cwd: threadCwd } : {}),
+      ...(typeof thread.title === 'string' ? { title: thread.title } : {}),
+      ...(typeof thread.updatedAt === 'string' ? { updatedAt: thread.updatedAt } : {}),
+      archived: thread.archived === true,
+    });
+    if (!cwd) return valid.map((thread) => summarize(thread));
+    const remote = await gitRemote(cwd);
+    if (!remote) return [];
+    const key = repositoryKey(remote);
+    let projectId: string | undefined;
+    try {
+      projectId = await api.projectForRepository(remote);
+    } catch {
+      // Without the projects endpoint, repository matches still work.
+    }
+    return valid
+      .filter((thread) => (
+        thread.repositories?.some((repository) => (
+          typeof repository.url === 'string' && repositoryKey(repository.url) === key
+        ))
+        || (projectId !== undefined && thread.projectID === projectId)
+      ))
+      .map((thread) => summarize(thread, cwd));
   };
 }
 

@@ -4,6 +4,7 @@
 
 ### Added
 
+- Merge existing Amp threads into `session/list` when `AMP_ACP_LIST_AMP_THREADS=1` is set, or automatically when `AMP_ACP_API_TOKEN_FILE` is configured. Threads created in the Amp web app, CLI, or another ACP client appear in clients such as T3 Code's Native sessions picker, with title, `updatedAt`, archive state, and `cwd` filtering (CLI thread `tree` path or API repository/project). Local mapped sessions are listed once without duplicates. A listed Amp thread uses its thread ID as `sessionId`; `session/load` and ACP v2 `session/resume` accept it, replay history, persist a mapping, and continue the same thread.
 - Expose thread creation options: a `speed` ACP config option (`standard`, `fast`, `plaid`, `pro`), plus environment variables for Orb size/provider/Chrome profile, Runner execution, labels, visibility, and Space. They map to Amp CLI flags, SDK options, and Amp API `POST /threads` fields, and are sent only when creating a new thread.
 - ACP v2 bridge: `session/resume` with `replayFrom: { "type": "start" }` replays the full thread history, like v1 `session/load`.
 - ACP v2 bridge: register `session/delete` and advertise `capabilities.session.delete`.

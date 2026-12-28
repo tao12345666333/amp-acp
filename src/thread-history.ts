@@ -1,5 +1,9 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { SessionNotification } from '@agentclientprotocol/sdk';
+import { isAmpThreadId } from './amp-transport.js';
 import { createAcpConversionState, toAcpNotifications, type AcpConversionState } from './to-acp.js';
 
 export interface ExportedThreadMessage {
@@ -19,6 +23,92 @@ export type ThreadHistoryExporter = (
   threadId: string,
   cwd: string,
 ) => Promise<ExportedThreadMessage[] | ExportedThread>;
+
+/** Summary of an Amp thread that has no ACP session in this adapter's mapping store. */
+export interface AmpThreadSummary {
+  threadId: string;
+  cwd?: string;
+  title?: string;
+  updatedAt?: string;
+  archived?: boolean;
+}
+
+export type AmpThreadLister = (cwd?: string) => Promise<AmpThreadSummary[]>;
+
+/** Resolve an Amp thread's `tree` value (usually a file:// URL) to a path. */
+function threadTreePath(tree: unknown): string | undefined {
+  if (typeof tree !== 'string' || !tree.trim()) return undefined;
+  if (tree.startsWith('file://')) {
+    try {
+      return fileURLToPath(tree);
+    } catch {
+      return undefined;
+    }
+  }
+  return path.isAbsolute(tree) ? tree : undefined;
+}
+
+function runAmpThreadsList(args: string[], cwd: string | undefined): Promise<AmpThreadSummary[]> {
+  const command = process.env.AMP_CLI_PATH ?? 'amp';
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd: cwd && existsSync(cwd) ? cwd : process.cwd(),
+      env: process.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
+    child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
+    child.once('error', reject);
+    child.once('close', (code) => {
+      if (code !== 0) {
+        const details = Buffer.concat(stderr).toString().trim();
+        reject(new Error(`amp threads list exited with code ${code}${details ? `: ${details}` : ''}`));
+        return;
+      }
+      try {
+        const entries = JSON.parse(Buffer.concat(stdout).toString()) as unknown;
+        if (!Array.isArray(entries)) throw new Error('output is not an array');
+        const threads: AmpThreadSummary[] = [];
+        for (const entry of entries) {
+          if (!entry || typeof entry !== 'object') continue;
+          const raw = entry as { id?: unknown; title?: unknown; updated?: unknown; tree?: unknown };
+          if (!isAmpThreadId(raw.id)) continue;
+          const cwdPath = threadTreePath(raw.tree);
+          threads.push({
+            threadId: raw.id,
+            ...(cwdPath ? { cwd: cwdPath } : {}),
+            ...(typeof raw.title === 'string' ? { title: raw.title } : {}),
+            ...(typeof raw.updated === 'string' ? { updatedAt: raw.updated } : {}),
+          });
+        }
+        resolve(threads);
+      } catch (e) {
+        reject(new Error(`failed to parse amp threads list output: ${e}`));
+      }
+    });
+  });
+}
+
+/** Lists Amp threads through `amp threads list --json`, marking archived ones. */
+export async function listAmpThreadsFromCli(cwd?: string): Promise<AmpThreadSummary[]> {
+  const [all, active] = await Promise.all([
+    runAmpThreadsList(['threads', 'list', '--json', '--limit', '500', '--include-archived'], cwd),
+    runAmpThreadsList(['threads', 'list', '--json', '--limit', '500'], cwd).catch(() => undefined),
+  ]);
+  const activeIds = new Set((active ?? all).map((thread) => thread.threadId));
+  const wanted = cwd ? path.resolve(cwd) : undefined;
+  const seen = new Set<string>();
+  const result: AmpThreadSummary[] = [];
+  for (const thread of all) {
+    if (seen.has(thread.threadId)) continue;
+    seen.add(thread.threadId);
+    if (wanted && (!thread.cwd || path.resolve(thread.cwd) !== wanted)) continue;
+    result.push({ ...thread, archived: !activeIds.has(thread.threadId) });
+  }
+  return result;
+}
 
 function normalizeExport(value: ExportedThreadMessage[] | ExportedThread): ExportedThread {
   if (Array.isArray(value)) return { messages: value };

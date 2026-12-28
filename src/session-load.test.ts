@@ -57,9 +57,12 @@ function createAgent(
 describe('AmpAcpAgent session/load', () => {
   let stateDir: string;
   const originalStateDir = process.env.AMP_ACP_STATE_DIR;
+  const originalPluginReadyTimeout = process.env.AMP_ACP_PLUGIN_READY_TIMEOUT;
 
   beforeEach(() => {
     capturedCalls.length = 0;
+    // Keep turns on the mocked SDK transport instead of its CLI fallback.
+    process.env.AMP_ACP_PLUGIN_READY_TIMEOUT = '0';
     stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'amp-acp-state-'));
     process.env.AMP_ACP_STATE_DIR = stateDir;
   });
@@ -67,6 +70,8 @@ describe('AmpAcpAgent session/load', () => {
   afterEach(() => {
     if (originalStateDir === undefined) delete process.env.AMP_ACP_STATE_DIR;
     else process.env.AMP_ACP_STATE_DIR = originalStateDir;
+    if (originalPluginReadyTimeout === undefined) delete process.env.AMP_ACP_PLUGIN_READY_TIMEOUT;
+    else process.env.AMP_ACP_PLUGIN_READY_TIMEOUT = originalPluginReadyTimeout;
     fs.rmSync(stateDir, { recursive: true, force: true });
   });
 

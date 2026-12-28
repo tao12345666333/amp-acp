@@ -41,12 +41,15 @@ describe('AmpAcpAgent prompt() continue option', () => {
   let agent: InstanceType<typeof AmpAcpAgent>;
   const originalEnv = process.env.AMP_ACP_CONTINUE_LATEST;
   const originalOrbProject = process.env.AMP_ACP_ORB_PROJECT;
+  const originalPluginReadyTimeout = process.env.AMP_ACP_PLUGIN_READY_TIMEOUT;
 
   beforeEach(async () => {
     capturedCalls.length = 0;
     mappings.clear();
     delete process.env.AMP_ACP_CONTINUE_LATEST;
     delete process.env.AMP_ACP_ORB_PROJECT;
+    // Keep turns on the mocked SDK transport instead of its CLI fallback.
+    process.env.AMP_ACP_PLUGIN_READY_TIMEOUT = '0';
     // Isolate from plugin modes installed on the developer machine.
     agent = new AmpAcpAgent(mockClient, createAmpTransport('sdk'), {
       threadStore: {
@@ -71,6 +74,11 @@ describe('AmpAcpAgent prompt() continue option', () => {
       delete process.env.AMP_ACP_ORB_PROJECT;
     } else {
       process.env.AMP_ACP_ORB_PROJECT = originalOrbProject;
+    }
+    if (originalPluginReadyTimeout === undefined) {
+      delete process.env.AMP_ACP_PLUGIN_READY_TIMEOUT;
+    } else {
+      process.env.AMP_ACP_PLUGIN_READY_TIMEOUT = originalPluginReadyTimeout;
     }
   });
 

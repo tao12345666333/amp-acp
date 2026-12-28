@@ -77,6 +77,33 @@ export interface AmpExecutionOptions {
   continue?: boolean | string;
   /** Title for a new thread (`--title`); only set when not continuing. */
   title?: string;
+  /** Seconds to wait for Amp plugins before an execute turn; 0 disables the wait. */
+  pluginReadyTimeout?: number;
+}
+
+export const DEFAULT_PLUGIN_READY_TIMEOUT = 10;
+export const MAX_PLUGIN_READY_TIMEOUT = 300;
+
+/** Parse AMP_ACP_PLUGIN_READY_TIMEOUT seconds; default 10, 0 disables. */
+export function resolvePluginReadyTimeout(
+  raw: string | undefined = process.env.AMP_ACP_PLUGIN_READY_TIMEOUT,
+): number {
+  if (raw === undefined || raw.trim() === '') return DEFAULT_PLUGIN_READY_TIMEOUT;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    console.error(`[amp] ignoring invalid AMP_ACP_PLUGIN_READY_TIMEOUT=${JSON.stringify(raw)}; using ${DEFAULT_PLUGIN_READY_TIMEOUT}`);
+    return DEFAULT_PLUGIN_READY_TIMEOUT;
+  }
+  const seconds = Number(trimmed);
+  if (!Number.isSafeInteger(seconds)) {
+    console.error(`[amp] ignoring invalid AMP_ACP_PLUGIN_READY_TIMEOUT=${JSON.stringify(raw)}; using ${DEFAULT_PLUGIN_READY_TIMEOUT}`);
+    return DEFAULT_PLUGIN_READY_TIMEOUT;
+  }
+  if (seconds > MAX_PLUGIN_READY_TIMEOUT) {
+    console.error(`[amp] clamping AMP_ACP_PLUGIN_READY_TIMEOUT=${seconds} to ${MAX_PLUGIN_READY_TIMEOUT}`);
+    return MAX_PLUGIN_READY_TIMEOUT;
+  }
+  return seconds;
 }
 
 export interface AmpStreamMessage {
@@ -222,8 +249,10 @@ const sdkTransport: AmpTransport = {
   execute(request) {
     // The pinned SDK has no --model option and validates streaming input as
     // text-only. Use the CLI for explicit models, image turns, and when the SDK
-    // would pick a project's Amp CLI, including Orbs.
-    if (request.options.model || request.content || sdkWouldRunProjectAmpCli()) {
+    // would pick a project's Amp CLI, including Orbs. The SDK also has no
+    // plugin-ready timeout, so use the CLI whenever that wait is enabled.
+    const pluginReadyTimeout = request.options.pluginReadyTimeout ?? resolvePluginReadyTimeout();
+    if (request.options.model || request.content || sdkWouldRunProjectAmpCli() || pluginReadyTimeout > 0) {
       const cli = createCliTransport();
       return (async function* () {
         try {
@@ -287,6 +316,8 @@ export function buildAmpCliArgs(options: AmpExecutionOptions): string[] {
   if (options.dangerouslyAllowAll) args.push('--dangerously-allow-all');
   if (options.mcpConfig) args.push('--mcp-config', JSON.stringify(options.mcpConfig));
   if (options.title) args.push('--title', options.title);
+  const pluginReadyTimeout = options.pluginReadyTimeout ?? resolvePluginReadyTimeout();
+  if (pluginReadyTimeout > 0) args.push('--plugin-ready-timeout', String(pluginReadyTimeout));
 
   return args;
 }

@@ -118,7 +118,7 @@ Clients that advertise `clientCapabilities.auth.terminal: true` receive a standa
 - **Slash commands** — `/init` generates an `AGENTS.md`; Amp's built-in `/review`, `/ship`, `/update-base`, and `/refactor-commits` prompts are advertised and passed through unchanged
 - **Conversation continuity** — Thread context is preserved across multiple prompts within a session
 - **Session resume** — `session/load` reattaches to the underlying Amp thread after amp-acp restarts, so ACP clients can reopen earlier sessions
-- **Session metadata** — each session publishes a title derived from the first prompt (60 characters, whitespace collapsed) and an `updatedAt` timestamp after every turn via `session_info_update`; both are persisted with the session mapping and restored on load or resume
+- **Session metadata** — each session publishes a title derived from the first prompt (client instruction and metadata wrappers are ignored, whitespace is collapsed, and the text is truncated to 60 characters) and an `updatedAt` timestamp after every turn via `session_info_update`; both are persisted with the session mapping and restored on load or resume, and a new Amp thread receives the cleaned title through `--title`
 - **Session discovery and lifecycle** — `session/list` returns persisted sessions (including new sessions that have not started an Amp thread yet; a new session that never gets a prompt is dropped on close or process exit), while `session/delete` and `session/close` cancel active and queued work. Delete removes only amp-acp's local mapping; the Amp thread itself is retained
 - **Native thread lifecycle** — `session/archive`, `session/unarchive`, and `session/set_title` archive, unarchive, and rename the session's Amp thread. The older `amp-acp/thread-lifecycle` extension still works
 - **Native steering** — local CLI sessions keep the Amp process alive across cancellation and send the replacement prompt with Amp's `steer` marker instead of queuing it as ordinary input
@@ -217,9 +217,9 @@ Native exported tool results with `run.status: "done"`, a nonempty tool ID, and 
 
 ### Session title and timestamp
 
-amp-acp sends the standard `session_info_update` notification with a human-readable `title` and an ISO 8601 `updatedAt` timestamp. The title comes from the first user prompt: whitespace is collapsed, the text is truncated to 60 characters, and a first turn with no text falls back to `Amp session`. amp-acp never calls a model to summarize the session.
+amp-acp sends the standard `session_info_update` notification with a human-readable `title` and an ISO 8601 `updatedAt` timestamp. The title comes from the first user prompt: client instruction and context wrappers (such as T3 Code's `<t3_code_instructions>` block, `<user_request>` notice, `<runtime_info>`, and `<pull_request_linking>`) are ignored, whitespace is collapsed, the text is truncated to 60 characters, and a first turn with no remaining text falls back to `Amp session`. amp-acp never calls a model to summarize the session.
 
-Both values are stored alongside the ACP-to-Amp mapping and restored by `session/load` and `session/resume`. During `session/load`, a title or timestamp exported by `amp threads export` takes precedence, so a title renamed in Amp remains authoritative. A title set with `session/set_title` replaces the derived one; see below.
+A new Amp thread receives the derived title through `--title` (or the SDK `title` option) when it is created; continued threads keep Amp's stored title. Both values are stored alongside the ACP-to-Amp mapping and restored by `session/load` and `session/resume`. During `session/load`, a title or timestamp exported by `amp threads export` takes precedence, so a title renamed in Amp remains authoritative. A title set with `session/set_title` replaces the derived one; see below.
 
 ### Session discovery and lifecycle
 
@@ -248,6 +248,8 @@ The archive state and a pending title are stored with the session mapping. The A
 ### Amp execution transport
 
 By default, amp-acp executes the installed Amp CLI directly through its streaming JSON interface. Set `AMP_ACP_TRANSPORT=sdk` to use `@ampcode/sdk` as a compatibility fallback. Both transports accept plugin agent modes (see below). Explicit model selections and image turns use the CLI even with the SDK transport, including Orb sessions, because the pinned SDK has no `--model` option and cannot stream image input. The prebuilt binary also uses the CLI when the SDK would pick a project's `@ampcode/cli` (see [Orb execution](#orb-execution)).
+
+Execute-mode CLI turns pass `--plugin-ready-timeout 10` by default so Amp waits for plugins before starting a turn and does not skip `agent.start` / `agent.end` hooks. Set `AMP_ACP_PLUGIN_READY_TIMEOUT` to another number of seconds (maximum 300); `0` disables the wait. Invalid values fall back to 10, and values above 300 clamp to 300. Because the pinned SDK has no equivalent option, enabled SDK turns also use the CLI route; set `AMP_ACP_PLUGIN_READY_TIMEOUT=0` to keep SDK turns on `@ampcode/sdk`.
 
 ### Plan updates
 

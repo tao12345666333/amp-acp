@@ -4,7 +4,7 @@ import type { SessionNotification } from '@agentclientprotocol/sdk/unstable';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AmpStreamMessage, AmpTransport } from './amp-transport.js';
+import type { AmpExecutionRequest, AmpStreamMessage, AmpTransport } from './amp-transport.js';
 import { AmpAcpAgent } from './server.js';
 import type { ExportedThreadMessage } from './thread-history.js';
 
@@ -14,10 +14,11 @@ const MESSAGE: ExportedThreadMessage = {
   content: [{ type: 'text', text: 'hello' }],
 };
 
-function createTransport(): AmpTransport {
+function createTransport(requests: AmpExecutionRequest[] = []): AmpTransport {
   return {
     name: 'cli',
-    async *execute(): AsyncIterable<AmpStreamMessage> {
+    async *execute(request): AsyncIterable<AmpStreamMessage> {
+      requests.push(request);
       yield { type: 'system', subtype: 'init', session_id: threadId };
       yield { type: 'result', subtype: 'success', is_error: false };
     },
@@ -62,8 +63,8 @@ describe('session title and updatedAt', () => {
     fs.rmSync(stateDir, { recursive: true, force: true });
   });
 
-  function createAgent(exportThread = async () => [MESSAGE]) {
-    return new AmpAcpAgent(createClient(updates), createTransport(), {
+  function createAgent(exportThread = async () => [MESSAGE], requests: AmpExecutionRequest[] = []) {
+    return new AmpAcpAgent(createClient(updates), createTransport(requests), {
       exportThread,
       replayRetry: { attempts: 1, delayMs: 0 },
       discoverPluginModes: () => [],
@@ -97,6 +98,71 @@ describe('session title and updatedAt', () => {
     expect(second).toHaveLength(2);
     expect(second[1]!.title).toBe('Fix the login bug');
     expect(second[1]!.updatedAt).not.toBe(first[0]!.updatedAt);
+  });
+
+  it('strips client instruction wrappers and leading context notices from the title', async () => {
+    const agent = createAgent();
+    await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });
+    const session = await agent.newSession({ cwd: '/tmp', mcpServers: [] });
+
+    await agent.prompt({
+      sessionId: session.sessionId,
+      prompt: [
+        {
+          type: 'text',
+          text: '<t3_code_instructions>\n## T3 Code interaction mode: Default\nDo not edit files.\n</t3_code_instructions>\n\n'
+            + '<user_request>\n[T3 Code: this message came through T3 Code\'s tools, not from the user typing in this chat.]\n\n'
+            + 'Fix the login bug\n</user_request>',
+        },
+        {
+          type: 'text',
+          text: '<runtime_info>Running as moelove/deepseek-v4-flash.</runtime_info>\n'
+            + '<pull_request_linking>Link pull requests.</pull_request_linking>',
+        },
+      ],
+    });
+
+    expect(sessionInfoUpdates(updates)[0]!.title).toBe('Fix the login bug');
+  });
+
+  it('uses a fallback title when a prompt contains only instruction wrappers', async () => {
+    const agent = createAgent();
+    await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });
+    const session = await agent.newSession({ cwd: '/tmp', mcpServers: [] });
+
+    await agent.prompt({
+      sessionId: session.sessionId,
+      prompt: [{ type: 'text', text: '<t3_code_instructions>Only rules here</t3_code_instructions>' }],
+    });
+
+    expect(sessionInfoUpdates(updates)[0]!.title).toBe('Amp session');
+  });
+
+  it('passes the derived title to a new Amp thread and omits it on continue', async () => {
+    const requests: AmpExecutionRequest[] = [];
+    const agent = createAgent(undefined, requests);
+    await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });
+    const session = await agent.newSession({ cwd: '/tmp', mcpServers: [] });
+
+    await agent.prompt({
+      sessionId: session.sessionId,
+      prompt: [
+        {
+          type: 'text',
+          text: '<t3_code_instructions>Rules</t3_code_instructions>\n'
+            + '<user_request>[T3 Code: context]\n\nFix the login bug</user_request>',
+        },
+      ],
+    });
+    await agent.prompt({
+      sessionId: session.sessionId,
+      prompt: [{ type: 'text', text: 'Now add a test' }],
+    });
+
+    expect(requests[0]?.options.title).toBe('Fix the login bug');
+    expect(requests[0]?.options.continue).toBeUndefined();
+    expect(requests[1]?.options.title).toBeUndefined();
+    expect(requests[1]?.options.continue).toBe(threadId);
   });
 
   it('truncates a long first prompt to 60 characters', async () => {

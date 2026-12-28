@@ -11,6 +11,8 @@
 
 ### Fixed
 
+- Pass `--plugin-ready-timeout` on execute-mode CLI turns (10 seconds by default, configurable with `AMP_ACP_PLUGIN_READY_TIMEOUT`, `0` disables, max 300) so Amp waits for plugins and does not skip `agent.start` / `agent.end` hooks. SDK turns use the CLI while the wait is enabled because the pinned SDK has no equivalent option.
+- Derive session titles from the user's text after stripping client instruction and context wrappers, and pass the cleaned title to Amp with `--title` when a new thread is created. Continued threads are unchanged.
 - Cancel running turns when the adapter exits, and wait up to 3 seconds for the Amp CLI processes to exit. On `SIGTERM`, amp-acp exited right after it signalled Amp, so a tool Amp was running, such as `sleep 120`, kept running without a parent.
 - ACP v2 bridge: a failed turn ends with `stopReason: "error"` and an `error` object instead of `refusal`, without a separate error notice. The model-rejection hint is now in that error.
 - ACP v2 bridge: `session/close` and `session/delete` send the cancelled turns' final updates before they respond.

@@ -55,9 +55,12 @@ function capturingCliTransport(name: AmpTransport['name'] = 'cli'): AmpTransport
 describe('AmpAcpAgent with plugin agent modes', () => {
   const originalEnv = process.env.AMP_ACP_SYSTEM_PLUGIN_DIR;
   const originalDisable = process.env.AMP_ACP_DISABLE_PLUGIN_LIST;
+  const originalPluginReadyTimeout = process.env.AMP_ACP_PLUGIN_READY_TIMEOUT;
 
   beforeEach(() => {
     process.env.AMP_ACP_DISABLE_PLUGIN_LIST = '1';
+    // Keep turns on the mocked SDK transport instead of its CLI fallback.
+    process.env.AMP_ACP_PLUGIN_READY_TIMEOUT = '0';
   });
 
   afterEach(() => {
@@ -71,6 +74,11 @@ describe('AmpAcpAgent with plugin agent modes', () => {
       delete process.env.AMP_ACP_DISABLE_PLUGIN_LIST;
     } else {
       process.env.AMP_ACP_DISABLE_PLUGIN_LIST = originalDisable;
+    }
+    if (originalPluginReadyTimeout === undefined) {
+      delete process.env.AMP_ACP_PLUGIN_READY_TIMEOUT;
+    } else {
+      process.env.AMP_ACP_PLUGIN_READY_TIMEOUT = originalPluginReadyTimeout;
     }
   });
 
@@ -98,6 +106,22 @@ describe('AmpAcpAgent with plugin agent modes', () => {
       value: 'grok45',
       name: 'Grok 4.5',
     });
+  });
+
+  it('passes the configured plugin-ready timeout to the transport', async () => {
+    process.env.AMP_ACP_PLUGIN_READY_TIMEOUT = '25';
+    const agent = new AmpAcpAgent(mockClient, capturingCliTransport(), {
+      discoverModels: () => [],
+      discoverPluginModes: () => [],
+    });
+    await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });
+    const session = await agent.newSession({ cwd: '/tmp', mcpServers: [] });
+    await agent.prompt({
+      sessionId: session.sessionId,
+      prompt: [{ type: 'text', text: 'hello' }],
+    });
+
+    expect(capturedCalls[0]!.options.pluginReadyTimeout).toBe(25);
   });
 
   it('passes a selected plugin mode key to the SDK as the agent mode', async () => {

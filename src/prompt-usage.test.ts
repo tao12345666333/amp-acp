@@ -41,23 +41,31 @@ const client = {
 
 describe('AmpAcpAgent prompt() usage', () => {
   it('answers the turn with its token usage', async () => {
-    const mappings = new Map<string, AmpThreadMapping>();
-    const agent = new AmpAcpAgent(client, createAmpTransport('sdk'), {
-      threadStore: {
-        load: async (sessionId) => mappings.get(sessionId) ?? null,
-        save: async (mapping) => {
-          mappings.set(mapping.sessionId, mapping);
+    const originalPluginReadyTimeout = process.env.AMP_ACP_PLUGIN_READY_TIMEOUT;
+    // Keep the turn on the mocked SDK transport instead of its CLI fallback.
+    process.env.AMP_ACP_PLUGIN_READY_TIMEOUT = '0';
+    try {
+      const mappings = new Map<string, AmpThreadMapping>();
+      const agent = new AmpAcpAgent(client, createAmpTransport('sdk'), {
+        threadStore: {
+          load: async (sessionId) => mappings.get(sessionId) ?? null,
+          save: async (mapping) => {
+            mappings.set(mapping.sessionId, mapping);
+          },
         },
-      },
-      discoverModels: () => [],
-      discoverPluginModes: () => [],
-    });
-    await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });
-    const session = await agent.newSession({ cwd: '/tmp', mcpServers: [] });
-    const response = await agent.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text: 'hello' }] });
-    expect(response).toEqual({
-      stopReason: 'end_turn',
-      usage: { inputTokens: 12, outputTokens: 3, cachedReadTokens: 4000, totalTokens: 4015 },
-    });
+        discoverModels: () => [],
+        discoverPluginModes: () => [],
+      });
+      await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });
+      const session = await agent.newSession({ cwd: '/tmp', mcpServers: [] });
+      const response = await agent.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text: 'hello' }] });
+      expect(response).toEqual({
+        stopReason: 'end_turn',
+        usage: { inputTokens: 12, outputTokens: 3, cachedReadTokens: 4000, totalTokens: 4015 },
+      });
+    } finally {
+      if (originalPluginReadyTimeout === undefined) delete process.env.AMP_ACP_PLUGIN_READY_TIMEOUT;
+      else process.env.AMP_ACP_PLUGIN_READY_TIMEOUT = originalPluginReadyTimeout;
+    }
   });
 });

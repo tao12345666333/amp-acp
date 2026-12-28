@@ -343,7 +343,7 @@ describe('ACP session archive and title', () => {
     release();
     await turn;
 
-    expect(requests[0]?.options.title).toBeUndefined();
+    expect(requests[0]?.options.title).toBe('start');
     expect(renamed).toEqual([{ threadId, title: 'Late title' }]);
     expect((await store.load(session.sessionId))?.titlePending).toBeUndefined();
   });

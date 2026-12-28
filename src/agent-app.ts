@@ -11,6 +11,22 @@ export function toAcpClient(client: AgentContext): AcpClient {
   return {
     sessionUpdate: (notification) => client.notify(methods.client.session.update, notification),
     notify: (method, params) => client.notify(method, params),
+    requestPermission: async (request) => {
+      const response = await client.request(methods.client.session.requestPermission, {
+        sessionId: request.sessionId,
+        toolCall: {
+          toolCallId: request.toolCallId,
+          name: request.toolName,
+          title: request.title,
+        },
+        options: [
+          { optionId: 'approve', name: 'Approve', kind: 'allow_once' },
+          { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+        ],
+      });
+      if (response.outcome.outcome !== 'selected') return 'cancelled';
+      return response.outcome.optionId === 'approve' ? 'allow_once' : 'reject_once';
+    },
   };
 }
 

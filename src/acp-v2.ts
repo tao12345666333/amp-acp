@@ -137,6 +137,28 @@ export class AcpV2Adapter {
     const fakeClient: AcpClient = {
       sessionUpdate: (notification) => this.sendV1Notification(notification),
       notify: async () => {},
+      requestPermission: async (request) => {
+        if (!this.connection) return 'cancelled';
+        const response = await this.connection.client.request(CLIENT_METHODS.session_request_permission, {
+          sessionId: request.sessionId,
+          title: request.title,
+          ...(request.reason ? { description: request.reason } : {}),
+          subject: {
+            type: 'tool_call',
+            toolCall: {
+              toolCallId: request.toolCallId,
+              name: request.toolName,
+              title: request.title,
+            },
+          },
+          options: [
+            { optionId: 'approve', name: 'Approve', kind: 'allow_once' },
+            { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+          ],
+        });
+        if (response.outcome.outcome !== 'selected') return 'cancelled';
+        return response.outcome.optionId === 'approve' ? 'allow_once' : 'reject_once';
+      },
     };
     this.inner = createAgent(fakeClient);
     this.app = agent()

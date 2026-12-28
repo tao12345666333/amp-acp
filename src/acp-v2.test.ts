@@ -105,7 +105,7 @@ const HISTORY: ExportedThreadMessage[] = [
   },
 ];
 
-type TurnBehavior = 'complete' | 'block' | { fail: string };
+type TurnBehavior = 'complete' | 'block' | 'approve' | { fail: string };
 
 describe('AcpV2Adapter', () => {
   let stateDir: string;
@@ -114,11 +114,13 @@ describe('AcpV2Adapter', () => {
   let closedProcesses: string[];
   let archivedThreads: string[];
   let updates: v2.SessionNotification[];
+  let permissionRequests: v2.RequestPermissionRequest[];
+  let approvalDecisions: string[];
   let agent: ReturnType<typeof connect>;
 
   const transport: AmpTransport = {
     name: 'cli',
-    async *execute({ signal }): AsyncIterable<AmpStreamMessage> {
+    async *execute({ signal, onApproval }): AsyncIterable<AmpStreamMessage> {
       yield { type: 'system', subtype: 'init', session_id: THREAD_ID };
       if (typeof behavior === 'object') throw new Error(behavior.fail);
       if (behavior === 'block') {
@@ -126,6 +128,14 @@ describe('AcpV2Adapter', () => {
           await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
         }
         return;
+      }
+      if (behavior === 'approve') {
+        approvalDecisions.push(await onApproval!({
+          toolCallId: 'TU-0123456789abcdefghijkl',
+          toolName: 'shell_command',
+          args: { command: 'ls' },
+          reason: 'needs approval',
+        }));
       }
       yield {
         type: 'assistant',
@@ -144,6 +154,10 @@ describe('AcpV2Adapter', () => {
     const connection = client()
       .onNotification(CLIENT_METHODS.session_update, ({ params }) => {
         updates.push(params);
+      })
+      .onRequest(CLIENT_METHODS.session_request_permission, ({ params }) => {
+        permissionRequests.push(params);
+        return { outcome: { outcome: 'selected', optionId: 'approve' } } as const;
       })
       .connect(ndJsonStream(clientToAgent.writable, agentToClient.readable));
     new AcpV2Adapter((acpClient: AcpClient) => new AmpAcpAgent(acpClient, transport, {
@@ -199,6 +213,8 @@ describe('AcpV2Adapter', () => {
     closedProcesses = [];
     archivedThreads = [];
     updates = [];
+    permissionRequests = [];
+    approvalDecisions = [];
     agent = connect();
     await agent.request(AGENT_METHODS.initialize, {
       protocolVersion: 2,
@@ -337,5 +353,31 @@ describe('AcpV2Adapter', () => {
     expect(closedProcesses).toEqual([sessionId]);
     expect(await store.load(sessionId)).toBeNull();
     expect((await agent.request(AGENT_METHODS.session_list, {})).sessions).toEqual([]);
+  });
+
+  test('asks the v2 client to approve a tool call and forwards the decision', async () => {
+    const sessionId = await newSession();
+    behavior = 'approve';
+    await agent.request(AGENT_METHODS.session_prompt, { sessionId, prompt: [{ type: 'text', text: 'hello' }] });
+
+    expect(await waitForState(sessionId, 'idle')).toMatchObject({ state: 'idle', stopReason: 'end_turn' });
+    expect(approvalDecisions).toEqual(['approve']);
+    expect(permissionRequests).toEqual([{
+      sessionId,
+      title: 'shell_command: needs approval',
+      description: 'needs approval',
+      subject: {
+        type: 'tool_call',
+        toolCall: {
+          toolCallId: 'TU-0123456789abcdefghijkl',
+          name: 'shell_command',
+          title: 'shell_command: needs approval',
+        },
+      },
+      options: [
+        { optionId: 'approve', name: 'Approve', kind: 'allow_once' },
+        { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+      ],
+    }]);
   });
 });

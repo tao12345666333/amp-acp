@@ -209,6 +209,79 @@ describe('AmpAcpAgent steer extension', () => {
     });
   });
 
+  it('delivers a steer into the active Orb turn when the Orb transport supports it', async () => {
+    mappings.clear();
+    notifications.length = 0;
+    const { transport: local, calls } = controlledTransport();
+    const steered: { sessionId: string; prompt: string; content?: unknown }[] = [];
+    let failSteer = false;
+    let releaseOrb!: () => void;
+    const orbGate = new Promise<void>((resolve) => {
+      releaseOrb = resolve;
+    });
+    let orbStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      orbStarted = resolve;
+    });
+    const orbTransport: AmpTransport = {
+      name: 'api',
+      async *execute() {
+        orbStarted();
+        yield { type: 'system', subtype: 'init', session_id: THREAD_ID };
+        await orbGate;
+        yield { type: 'result', subtype: 'success', is_error: false };
+      },
+      async steer(request) {
+        if (failSteer) throw new Error('orb is not accepting steers');
+        steered.push(request);
+      },
+    };
+    const agent = new AmpAcpAgent(mockClient, local, {
+      orbTransport,
+      threadStore: {
+        load: async (sessionId) => mappings.get(sessionId) ?? null,
+        save: async (mapping) => {
+          mappings.set(mapping.sessionId, mapping);
+        },
+      },
+      discoverPluginModes: () => [],
+      discoverModels: () => [],
+    });
+    await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });
+    const session = await agent.newSession({ cwd: '/tmp', mcpServers: [] });
+    await agent.setSessionConfigOption({
+      sessionId: session.sessionId,
+      configId: 'execution-environment',
+      value: 'orb',
+    });
+    const first = agent.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text: 'first' }] });
+    await started;
+
+    const response = await agent.extMethod('_amp/session/steer', {
+      sessionId: session.sessionId,
+      steerId: 'steer-orb',
+      prompt: [{ type: 'text', text: 'change direction' }],
+    });
+
+    expect(response).toEqual({ outcome: 'queued' });
+    expect(steered).toEqual([{ sessionId: session.sessionId, prompt: 'change direction' }]);
+    expect(notifications).toContainEqual({
+      method: '_amp/session/steer_applied',
+      params: { sessionId: session.sessionId, steerId: 'steer-orb' },
+    });
+
+    failSteer = true;
+    const failed = await agent.extMethod('_amp/session/steer', {
+      sessionId: session.sessionId,
+      steerId: 'steer-orb-2',
+      prompt: [{ type: 'text', text: 'too late' }],
+    });
+    expect(failed).toEqual({ outcome: 'failed', reason: 'orb is not accepting steers' });
+
+    releaseOrb();
+    await expect(first).resolves.toEqual({ stopReason: 'end_turn' });
+  });
+
   it('rejects malformed steer requests', async () => {
     const { agent, sessionId } = await setup();
 

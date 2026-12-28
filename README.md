@@ -114,7 +114,7 @@ Clients that advertise `clientCapabilities.auth.terminal: true` receive a standa
 - **Experimental ACP v2** — automatically selected when `initialize` requests protocol version 2, with no environment variable required. The bridge returns `messageId` immediately, streams `state_update` transitions, and translates v1 plan and tool-call updates to v2 shapes
 - **Live threads (ACP v2)** — set `AMP_ACP_LIVE_FOLLOW=1` to see turns that Amp starts itself, such as schedules, GitHub events, or messages from another Amp client, as they happen. See [Live threads](#live-threads)
 - **Orbs through the Amp API** — set `AMP_ACP_API_TOKEN_FILE` to run Orb turns through Amp's public API instead of the Amp CLI. See [Orbs through the Amp API](#orbs-through-the-amp-api)
-- **Steering extension** — clients that support `_amp/session/steer` can add a message to a running session; it is delivered as the next turn
+- **Steering extension** — clients that support `_amp/session/steer` can add a message to a running session; it is delivered as the next turn, or into the active turn on API-backed Orbs
 - **Slash commands** — `/init` generates an `AGENTS.md`; Amp's built-in `/review`, `/ship`, `/update-base`, and `/refactor-commits` prompts are advertised and passed through unchanged
 - **Conversation continuity** — Thread context is preserved across multiple prompts within a session
 - **Session resume** — `session/load` reattaches to the underlying Amp thread after amp-acp restarts, so ACP clients can reopen earlier sessions
@@ -191,13 +191,16 @@ By default an Orb turn needs an Amp CLI that may start Orbs. On some machines it
 AMP_ACP_API_TOKEN_FILE=~/.config/amp-acp/token AMP_ACP_DEFAULT_EXECUTOR=orb amp-acp
 ```
 
-The token needs the scopes `amp.api:threads:write`, `amp.api:threads.meta:read`, and `amp.api:threads.contents:read`, plus `amp.api:projects:read` to find the project for a repository. It is read from the file for each request, so it can be replaced without a restart, and it stays out of the process environment. Local sessions still use the Amp CLI.
+The token needs the scopes `amp.api:threads:write`, `amp.api:threads.meta:read`, and `amp.api:threads.contents:read`, plus `amp.api:projects:read` to find the project for a repository. It is read from the file for each request, so it can be replaced without a restart, and it stays out of the process environment. Local sessions still use the Amp CLI. Set `AMP_ACP_API_BASE_URL` to the workspace's custom domain API base, such as `https://amp.example.com/api/v2`, when it differs from `https://ampcode.com/api/v2`.
 
 Differences from the CLI route:
 
 - Replies arrive per complete message, checked every 2 seconds, not per token.
-- Cancelling stops following the turn. The Orb keeps working, because the API has no call to stop it.
-- Image prompts are rejected with an error.
+- Cancelling interrupts the Orb turn through `POST /threads/{threadID}/interrupt`, so the Orb stops working. Closing the ACP session does the same.
+- Image prompts upload through the resumable attachment endpoints (`POST /api/v2/attachments/resumable` prepare/PUT/complete) and reference the completed attachment URLs on the message. Personal projects use Amp's personal attachment scope, workspace projects use the workspace scope, and a rejected attachment retries in the other scope. An image-only prompt sends `Attached image.` as its text.
+- When the running Orb thread waits for a tool approval, amp-acp reads the thread's pending approvals and asks the ACP client with `session/request_permission` (approve/deny), then answers the Amp approval endpoint. A client without permission requests gets a warning notice and can approve or deny in Amp. A cancelled or denied permission rejects the tool call.
+- A new thread forwards `speed`, `title`, `labels`, `visibility`, `orbSize`, `orbProvider`, `orbSandbox`, and `spaceID` from the session and the [thread creation options](#thread-creation-options). ACP visibility values map to the API's sharing values (`workspace` to `workspace_shared`, `group` to `group_shared`, `public`/`unlisted` to `public_unlisted`). The API has no `pro` speed, so selecting it fails with a clear error before starting an Orb.
+- `_amp/session/steer` delivers a message into the running Orb turn through `POST /threads/{threadID}/messages` with `steer: true`.
 - The project is the Amp project whose repository matches the `origin` remote; without a match the Orb starts without a project. `AMP_ACP_ORB_PROJECT` overrides this.
 - `session/load` history is also read through the API.
 
@@ -251,7 +254,7 @@ The archive state and a pending title are stored with the session mapping. The A
 
 ### Thread creation options
 
-Speed is an ACP config option (`speed`) for new sessions: `standard` (default) omits the flag, and `fast`, `plaid`, and `pro` map to `--features <value>` on the CLI and `speed` in the Amp API. Amp fixes speed when it creates the thread; changing it afterward returns `-32602`.
+Speed is an ACP config option (`speed`) for new sessions: `standard` (default) omits the flag, and `fast`, `plaid`, and `pro` map to `--features <value>` on the CLI. The Amp API accepts `fast` and `plaid`; `pro` is CLI-only and fails with a clear error on API-backed Orb sessions. Amp fixes speed when it creates the thread; changing it afterward returns `-32602`.
 
 These environment variables configure additional thread creation options. They apply only when amp-acp creates a new Amp thread and are omitted on continued turns:
 
@@ -262,6 +265,7 @@ These environment variables configure additional thread creation options. They a
 | `AMP_ACP_THREAD_SPACE` | `--space` / `spaceID` | Space URL or ID |
 | `AMP_ACP_ORB_SIZE` | `--orb-size` / `orbSize` | Orb sessions only |
 | `AMP_ACP_ORB_PROVIDER` | `--orb-provider` / `orbProvider` | Orb sessions only |
+| `AMP_ACP_ORB_SANDBOX` | API `orbSandbox` | Orb sessions only; requires the Amp API transport (`AMP_ACP_API_TOKEN_FILE`), ignored otherwise |
 | `AMP_ACP_ORB_PROFILE` | `--profile` | Orb sessions only; Desktop Chrome profile |
 | `AMP_ACP_RUNNER_ID` | `--executor runner:<id>` / SDK `runnerId` | Local sessions only; starts the new thread on a runner |
 | `AMP_ACP_RUNNER_DIR` | `--runner-dir` / SDK `runnerDir` | Used with `AMP_ACP_RUNNER_ID` |
@@ -348,16 +352,16 @@ ACP v1 has no method for adding a message to a running turn. amp-acp advertises 
 The response is one of:
 
 - `{"outcome": "startedNewTurn"}` when the session was idle and the message started a turn immediately.
-- `{"outcome": "queued"}` when a turn is active; the message is placed at the front of the queue and becomes the next turn.
-- `{"outcome": "failed", "reason": "..."}` for Orb sessions or a full queue.
+- `{"outcome": "queued"}` when a turn is active; on local sessions the message is placed at the front of the queue and becomes the next turn, and on API-backed Orb sessions it is posted into the running turn with `steer: true`.
+- `{"outcome": "failed", "reason": "..."}` for CLI-backed Orb sessions, when the Orb transport rejects the steer, or for a full queue.
 
-For `startedNewTurn` and `queued`, the adapter sends `_amp/session/steer_applied` with `{sessionId, steerId}` when the message starts. If a queued steer is cancelled or its turn fails, the adapter sends `_amp/session/steer_failed` with `{sessionId, steerId, reason}`. Prompt blocks are validated before the steer is accepted, so malformed text, resource, or image entries return an invalid-params error instead of starting a turn that immediately fails.
+For `startedNewTurn` and `queued`, the adapter sends `_amp/session/steer_applied` with `{sessionId, steerId}` when the message starts, or as soon as an Orb API-backed steer is accepted. If a queued steer is cancelled or its turn fails, the adapter sends `_amp/session/steer_failed` with `{sessionId, steerId, reason}`. Prompt blocks are validated before the steer is accepted, so malformed text, resource, or image entries return an invalid-params error instead of starting a turn that immediately fails.
 
-This is a next-turn extension, not live mid-turn injection. Amp's CLI keeps its process alive under `--stream-json-input`, and amp-acp now reuses one local process per ACP session. It still cannot safely detect a turn boundary for arbitrary in-process steering, so overlapping prompts remain queued.
+Local sessions use this as a next-turn extension, not live mid-turn injection. Amp's CLI keeps its process alive under `--stream-json-input`, and amp-acp now reuses one local process per ACP session. It still cannot safely detect a turn boundary for arbitrary in-process steering, so overlapping prompts remain queued.
 
 ### Native cancel-then-prompt steering
 
-Native steering uses the CLI transport because Amp exposes the steer marker through `--stream-json-input`. Set `AMP_ACP_CANCEL_MODE=steer` for clients that represent steering as ACP cancellation followed immediately by another prompt. In that mode, the adapter keeps the input stream alive and the replacement prompt writes `{"steer":true}` to the active Amp process instead of arriving as ordinary queued input. Closing the ACP connection still terminates the process, and cancellation without a replacement leaves it idle. Without the setting, cancellation terminates Amp as required by the standard ACP stop behavior. Orb execution does not support streaming input, and the SDK compatibility transport does not expose the steer marker.
+Native steering uses the CLI transport because Amp exposes the steer marker through `--stream-json-input`. Set `AMP_ACP_CANCEL_MODE=steer` for clients that represent steering as ACP cancellation followed immediately by another prompt. In that mode, the adapter keeps the input stream alive and the replacement prompt writes `{"steer":true}` to the active Amp process instead of arriving as ordinary queued input. Closing the ACP connection still terminates the process, and cancellation without a replacement leaves it idle. Without the setting, cancellation terminates Amp as required by the standard ACP stop behavior. CLI-backed Orb execution does not support streaming input, and the SDK compatibility transport does not expose the steer marker. API-backed Orb sessions use the `_amp/session/steer` path above instead; cancellation interrupts the Orb turn.
 
 ### Slash commands
 

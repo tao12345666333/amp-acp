@@ -46,6 +46,8 @@ import {
   renameAmpThread,
   resolvePluginReadyTimeout,
   setAmpThreadArchived,
+  type AmpApprovalDecision,
+  type AmpApprovalRequest,
   type AmpEffort,
   type AmpExecutionOptions,
   type AmpPromptContent,
@@ -322,6 +324,8 @@ function applyThreadCreationEnvironment(options: AmpExecutionOptions, executor: 
     if (orbSize) options.orbSize = orbSize;
     const orbProvider = process.env.AMP_ACP_ORB_PROVIDER?.trim();
     if (orbProvider) options.orbProvider = orbProvider;
+    const orbSandbox = process.env.AMP_ACP_ORB_SANDBOX?.trim();
+    if (orbSandbox) options.orbSandbox = orbSandbox;
     const orbProfile = process.env.AMP_ACP_ORB_PROFILE?.trim();
     if (orbProfile) options.orbProfile = orbProfile;
   } else {
@@ -1060,6 +1064,41 @@ export class AmpAcpAgent {
     );
   }
 
+  private async handleApproval(sessionId: string, approval: AmpApprovalRequest): Promise<AmpApprovalDecision> {
+    const reason = approval.reason?.trim();
+    const title = reason ? `${approval.toolName}: ${reason}` : approval.toolName;
+    if (!this.client.requestPermission) {
+      await this.sendApprovalUnavailable(sessionId, approval);
+      return 'unanswered';
+    }
+    try {
+      const decision = await this.client.requestPermission({
+        sessionId,
+        toolCallId: approval.toolCallId,
+        toolName: approval.toolName,
+        title,
+        args: approval.args,
+        ...(reason ? { reason } : {}),
+      });
+      if (decision === 'allow_once' || decision === 'allow_always') return 'approve';
+      if (decision === 'reject_once' || decision === 'reject_always' || decision === 'cancelled') return 'deny';
+      return 'unanswered';
+    } catch (e) {
+      console.error('[acp] failed to request tool approval', e);
+      await this.sendApprovalUnavailable(sessionId, approval);
+      return 'unanswered';
+    }
+  }
+
+  private async sendApprovalUnavailable(sessionId: string, approval: AmpApprovalRequest): Promise<void> {
+    await this.sendAdvisory(
+      sessionId,
+      'warning',
+      `Amp needs approval to run ${approval.toolName}`,
+      `${approval.reason ? `${approval.reason}\n` : ''}Approve or deny this tool call in Amp to continue.`,
+    );
+  }
+
   private async sendUsageUpdate(
     sessionId: string,
     turnUsage: TurnUsage,
@@ -1404,7 +1443,8 @@ export class AmpAcpAgent {
       throw RequestError.invalidParams(undefined, `Unknown session: ${params.sessionId}`);
     }
     this.unusedSessions.delete(params.sessionId);
-    if (s.executor === 'orb') {
+    const orbSteer = s.executor === 'orb' ? this.orbTransport.steer : undefined;
+    if (s.executor === 'orb' && !orbSteer) {
       return { outcome: 'failed', reason: 'Steering is only available for local sessions' };
     }
     if (s.queue.length >= MAX_QUEUED_PROMPTS) {
@@ -1422,6 +1462,21 @@ export class AmpAcpAgent {
       });
       await this.notifySteerApplied(params.sessionId, params.steerId);
       return { outcome: 'startedNewTurn' };
+    }
+    if (orbSteer) {
+      try {
+        const { textInput, content, hasImages } = preparePrompt(params.prompt);
+        await orbSteer({
+          sessionId: params.sessionId,
+          prompt: textInput,
+          ...(hasImages ? { content } : {}),
+        });
+      } catch (e) {
+        console.error('[acp] steered turn failed', e);
+        return { outcome: 'failed', reason: errorDetail(e) };
+      }
+      await this.notifySteerApplied(params.sessionId, params.steerId);
+      return { outcome: 'queued' };
     }
 
     s.queue.unshift({
@@ -1486,6 +1541,11 @@ export class AmpAcpAgent {
       applyThreadCreationEnvironment(options, s.executor);
     }
 
+    if (options.orbSandbox && s.executor === 'orb' && this.orbTransport.name !== 'api') {
+      console.error('[acp] AMP_ACP_ORB_SANDBOX requires the Amp API transport; ignoring it for this Orb turn');
+      delete options.orbSandbox;
+    }
+
     const turnUsage = new TurnUsage();
     let lastUsage: { used: number; size: number } | null = null;
     let stopReason: PromptResponse['stopReason'] = 'end_turn';
@@ -1499,6 +1559,7 @@ export class AmpAcpAgent {
         options,
         signal: turn.controller.signal,
         steer: turn.steer && s.executor === 'local',
+        onApproval: (approval) => this.handleApproval(params.sessionId, approval),
       })) {
         turnUsage.add(message);
         await this.sendMcpNotices(params.sessionId, s, message);

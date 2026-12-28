@@ -93,6 +93,8 @@ export interface AmpExecutionOptions {
   orbSize?: string;
   /** Orb provider for a new Orb thread (`--orb-provider` / API `orbProvider`). */
   orbProvider?: string;
+  /** Orb sandbox profile for a new Orb thread (API `orbSandbox`). */
+  orbSandbox?: string;
   /** Desktop Chrome profile for a new Orb thread (`--profile`). */
   orbProfile?: string;
   /** Runner ID for a new thread (`--executor runner:<id>` / SDK `runnerId`). */
@@ -147,6 +149,24 @@ export interface AmpStreamMessage {
   };
 }
 
+export interface AmpApprovalRequest {
+  toolCallId: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  reason?: string;
+  context?: string;
+}
+
+/** `unanswered` leaves the tool call pending so the user can decide in Amp. */
+export type AmpApprovalDecision = 'approve' | 'deny' | 'unanswered';
+
+export interface AmpSteerRequest {
+  sessionId: string;
+  prompt: string;
+  /** Ordered multimodal input; omitted for text-only steers. */
+  content?: AmpPromptContent[];
+}
+
 export interface AmpExecutionRequest {
   sessionId: string;
   prompt: string;
@@ -156,6 +176,8 @@ export interface AmpExecutionRequest {
   signal: AbortSignal;
   /** Inject this input into the live Amp process as a steer instruction. */
   steer?: boolean;
+  /** Asked when the running thread waits for a tool approval. */
+  onApproval?: (approval: AmpApprovalRequest) => Promise<AmpApprovalDecision>;
 }
 
 export type AmpPromptContent =
@@ -163,10 +185,12 @@ export type AmpPromptContent =
   | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } };
 
 export interface AmpTransport {
-  readonly name: 'cli' | 'sdk';
+  readonly name: 'cli' | 'sdk' | 'api';
   /** Preserves the Amp process across ACP cancellation for cancel-then-prompt steering. */
   readonly supportsSteering?: boolean;
   execute(request: AmpExecutionRequest): AsyncIterable<AmpStreamMessage>;
+  /** Delivers a follow-up prompt into the active turn, when the transport supports it. */
+  steer?(request: AmpSteerRequest): Promise<void>;
   closeSession?(sessionId: string): void;
   /** Stops every Amp process; resolves once they have exited. */
   closeAll?(): void | Promise<void>;

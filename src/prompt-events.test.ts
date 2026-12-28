@@ -312,6 +312,94 @@ describe('prompt usage, stop reason, and notices', () => {
     expect(notices[0]!.severity).toBe('warning');
     expect(notices[0]!.description).toContain('shell_command, edit_file');
   });
+
+  async function runApprovalPrompt(
+    client: AcpClient,
+  ): Promise<{ response: PromptResponse; updates: SessionNotification[]; decisions: unknown[] }> {
+    const updates: SessionNotification[] = [];
+    const decisions: unknown[] = [];
+    const recordingClient: AcpClient = {
+      sessionUpdate: async (notification) => {
+        updates.push(notification);
+        await client.sessionUpdate(notification);
+      },
+      notify: (method, params) => client.notify(method, params),
+      ...(client.requestPermission ? { requestPermission: (request) => client.requestPermission!(request) } : {}),
+    };
+    const transport: AmpTransport = {
+      name: 'api',
+      async *execute(request) {
+        decisions.push(await request.onApproval!({
+          toolCallId: 'TU-0123456789abcdefghijkl',
+          toolName: 'shell_command',
+          args: { command: 'ls' },
+          reason: 'needs approval',
+          context: 'thread',
+        }));
+        yield { type: 'result', subtype: 'success', is_error: false, session_id: threadId };
+      },
+    };
+    const agent = new AmpAcpAgent(recordingClient, fakeTransport([]), {
+      orbTransport: transport,
+      discoverPluginModes: () => [],
+      discoverModels: () => [],
+      threadStore: {
+        load: async () => null,
+        save: async () => {},
+      },
+    });
+    await agent.initialize({ protocolVersion: 1, clientCapabilities: { session: { notices: {} } } });
+    const session = await agent.newSession({ cwd: '/tmp', mcpServers: [] });
+    await agent.setSessionConfigOption({
+      sessionId: session.sessionId,
+      configId: 'execution-environment',
+      value: 'orb',
+    });
+    const response = await agent.prompt({
+      sessionId: session.sessionId,
+      prompt: [{ type: 'text', text: 'hello' }],
+    });
+    return { response, updates, decisions };
+  }
+
+  it('asks the client to approve an Amp tool call and returns its decision', async () => {
+    const asked: unknown[] = [];
+    const client = {
+      sessionUpdate: async () => {},
+      notify: async () => {},
+      requestPermission: async (request: unknown) => {
+        asked.push(request);
+        return 'allow_once' as const;
+      },
+    } as AcpClient;
+    const { response, decisions } = await runApprovalPrompt(client);
+    expect(response.stopReason).toBe('end_turn');
+    expect(decisions).toEqual(['approve']);
+    expect(asked).toEqual([{
+      sessionId: expect.stringMatching(/^S-/),
+      toolCallId: 'TU-0123456789abcdefghijkl',
+      toolName: 'shell_command',
+      title: 'shell_command: needs approval',
+      args: { command: 'ls' },
+      reason: 'needs approval',
+    }]);
+  });
+
+  it('sends a notice when the client cannot request approval', async () => {
+    const client = {
+      sessionUpdate: async () => {},
+      notify: async () => {},
+    } as AcpClient;
+    const { updates, decisions } = await runApprovalPrompt(client);
+    expect(decisions).toEqual(['unanswered']);
+    const notices = updateKinds(updates, 'notice') as Array<{ severity: string; title: string; description?: string }>;
+    expect(notices).toEqual([{
+      sessionUpdate: 'notice',
+      severity: 'warning',
+      title: 'Amp needs approval to run shell_command',
+      description: 'needs approval\nApprove or deny this tool call in Amp to continue.',
+    }]);
+  });
 });
 
 describe('turn event helpers', () => {

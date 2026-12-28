@@ -13,23 +13,72 @@ const text = (id: string, role: string, value: string, seconds: number, blockSta
   ({ messageID: id, role, createdAt: at(seconds), content: [{ type: 'text', text: value, ...(role === 'assistant' ? { blockState } : {}) }] });
 
 /** Serves one snapshot per metadata read; the last one repeats. */
-function fakeApi(steps: { state: string; stateAt: number; messages: unknown[] }[], options: { projects?: unknown[]; fail?: number } = {}) {
+function fakeApi(
+  steps: { state: string; stateAt: number; messages: unknown[] }[],
+  options: {
+    projects?: unknown[];
+    fail?: number;
+    approvals?: unknown[];
+    threadProjectID?: string;
+    rejectAttachmentOnce?: boolean;
+  } = {},
+) {
   let step = -1;
+  let attachmentRejections = 0;
   /** Only cursors this server handed out are accepted. */
   const issued = new Map<string, number>();
   const issue = (offset: number) => { const cursor = `opaque-${offset * 7}`; issued.set(cursor, offset); return cursor; };
-  const calls: { path: string; method: string; body?: any; auth: string | null }[] = [];
+  const calls: { path: string; method: string; body?: any; auth: string | null; contentType?: string | null }[] = [];
   let failures = options.fail ?? 0;
   const fetcher = (async (url: string, init: RequestInit) => {
-    const { pathname, searchParams } = new URL(url);
+    const parsedUrl = new URL(url);
+    if (parsedUrl.hostname === 'uploads.test') {
+      calls.push({
+        path: parsedUrl.pathname,
+        method: init.method!,
+        auth: new Headers(init.headers).get('authorization'),
+        contentType: new Headers(init.headers).get('content-type'),
+        body: await new Response(init.body).text(),
+      });
+      return new Response(null, { status: 200, headers: { 'x-goog-generation': '42' } });
+    }
+    const { pathname, searchParams } = parsedUrl;
     const path = pathname.replace('/api/v2', '');
     calls.push({ path, method: init.method!, auth: new Headers(init.headers).get('authorization'), ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
     if (failures-- > 0) return new Response('busy', { status: 503, headers: { 'retry-after': '0.01' } });
-    if (init.method === 'POST') return Response.json(path === '/threads' ? { thread: { id: T } } : { messageID: 'mine' });
+    if (init.method === 'POST') {
+      if (path === '/threads') {
+        const requestBody = init.body ? JSON.parse(String(init.body)) : undefined;
+        if (options.rejectAttachmentOnce && attachmentRejections === 0 && requestBody?.attachments?.length) {
+          attachmentRejections += 1;
+          return Response.json({ error: 'Invalid or unavailable attachment' }, { status: 400 });
+        }
+        return Response.json({ thread: { id: T } });
+      }
+      if (path === `/threads/${T}/interrupt`) return new Response(null, { status: 204 });
+      if (path.startsWith(`/threads/${T}/approvals/`)) return Response.json({});
+      if (path === '/attachments/resumable') {
+        const body = JSON.parse(String(init.body));
+        return Response.json(body.action === 'prepare' ? { uploadURL: 'https://uploads.test/u1' } : { url: `https://files.test/${body.filename}` });
+      }
+      return Response.json({ messageID: 'mine' });
+    }
     if (path === '/user/projects') return Response.json({ projects: options.projects ?? [] });
+    if (path === `/threads/${T}/events`) {
+      const events = [
+        ...(options.approvals?.length ? [{ type: 'approvals', approvals: options.approvals }] : []),
+        { type: 'ready', cursor: 1 },
+      ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
+      return new Response(events, { headers: { 'content-type': 'text/event-stream' } });
+    }
     if (path.endsWith('/metadata')) step = Math.min(step + 1, steps.length - 1);
     const current = steps[Math.max(step, 0)]!;
-    const thread = { id: T, updatedAt: at(0), agentState: { state: current.state, updatedAt: at(current.stateAt) } };
+    const thread = {
+      id: T,
+      updatedAt: at(0),
+      ...(options.threadProjectID ? { projectID: options.threadProjectID } : {}),
+      agentState: { state: current.state, updatedAt: at(current.stateAt) },
+    };
     if (path.endsWith('/metadata')) return Response.json(thread);
     const cursor = searchParams.get('cursor');
     if (cursor && !issued.has(cursor)) return new Response('unknown cursor', { status: 400 });
@@ -75,7 +124,8 @@ describe('API transport', () => {
       visibility: 'workspace',
       orbSize: 'a1.small',
       orbProvider: 'builtin',
-      space: 'space-123',
+      orbSandbox: 'internet',
+      space: 'https://ampcode.com/spaces/T-01234567-89ab-cdef-0123-456789abcdef',
     });
     expect(calls[0]).toEqual({
       path: '/threads',
@@ -87,12 +137,37 @@ describe('API transport', () => {
         speed: 'fast',
         title: 'Clean title',
         labels: ['one', 'two'],
-        visibility: 'workspace',
+        visibility: 'workspace_shared',
         orbSize: 'a1.small',
         orbProvider: 'builtin',
-        spaceID: 'space-123',
+        orbSandbox: 'internet',
+        spaceID: 'T-01234567-89ab-cdef-0123-456789abcdef',
       },
     });
+  });
+
+  test('maps ACP visibility values to Amp API sharing values', async () => {
+    const prompt = text('u1', 'user', 'hi', 10);
+    const expected: [string, string][] = [
+      ['private', 'private'],
+      ['group', 'group_shared'],
+      ['workspace', 'workspace_shared'],
+      ['unlisted', 'public_unlisted'],
+      ['public', 'public_unlisted'],
+    ];
+    for (const [visibility, mapped] of expected) {
+      const { api, calls } = fakeApi([
+        { state: 'idle', stateAt: 14, messages: [prompt, text('a1', 'assistant', 'done', 12)] },
+      ]);
+      await run(api, { project: 'me/repo', visibility });
+      expect(calls[0]!.body.visibility).toBe(mapped);
+    }
+  });
+
+  test('rejects speed pro before starting an API Orb, since the API has no pro speed', async () => {
+    const { api, calls } = fakeApi([]);
+    await expect(run(api, { project: 'me/repo', speed: 'pro' })).rejects.toThrow('does not support speed "pro"');
+    expect(calls).toEqual([]);
   });
 
   test('a follow-up ignores earlier replies and a stale idle state', async () => {
@@ -163,16 +238,283 @@ describe('API transport', () => {
     expect((await run(fakeApi([{ state: 'error', stateAt: 12, messages: [prompt] }]).api)).at(-1)).toMatchObject({ is_error: true, subtype: 'error_during_execution' });
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 20);
-    await expect(run(fakeApi([{ state: 'working', stateAt: 11, messages: [prompt] }]).api, {}, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    const cancelled = fakeApi([{ state: 'working', stateAt: 11, messages: [prompt] }]);
+    await expect(run(cancelled.api, {}, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(cancelled.calls).toContainEqual({ path: `/threads/${T}/interrupt`, method: 'POST', auth: 'Bearer secret' });
   });
 
-  test('refuses images instead of dropping them, and never repeats a failed create', async () => {
-    const image = fakeApi([]);
-    await expect(run(image.api, {}, undefined, [{ type: 'image' }])).rejects.toThrow('Images are not supported');
-    expect(image.calls).toEqual([]);
+  test('does not interrupt a thread whose turn finished normally', async () => {
+    const prompt = text('u1', 'user', 'hi', 10);
+    const { api, calls } = fakeApi([
+      { state: 'idle', stateAt: 14, messages: [prompt, text('a1', 'assistant', 'done', 12)] },
+    ]);
+    await run(api, { project: 'me/repo' });
+    expect(calls.some((call) => call.path.endsWith('/interrupt'))).toBe(false);
+  });
+
+  test('uploads images through the resumable attachment flow and references them', async () => {
+    const prompt = text('u1', 'user', 'Attached image.', 10);
+    const { api, calls } = fakeApi([
+      { state: 'idle', stateAt: 14, messages: [prompt, text('a1', 'assistant', 'seen', 12)] },
+    ]);
+    const imageData = Buffer.from('png-bytes').toString('base64');
+    const out = await run(api, { project: 'me/repo' }, undefined, [
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: imageData } },
+    ]);
+    expect(said(out)).toEqual(['seen']);
+    expect(calls).toContainEqual({
+      path: '/attachments/resumable',
+      method: 'POST',
+      auth: 'Bearer secret',
+      body: { action: 'prepare', jobID: expect.any(String), filename: 'image-1.png', mediaType: 'image/png', sizeBytes: 9 },
+    });
+    expect(calls).toContainEqual({
+      path: '/u1',
+      method: 'PUT',
+      auth: null,
+      contentType: 'image/png',
+      body: 'png-bytes',
+    });
+    expect(calls).toContainEqual({
+      path: '/attachments/resumable',
+      method: 'POST',
+      auth: 'Bearer secret',
+      body: { action: 'complete', jobID: expect.any(String), filename: 'image-1.png', mediaType: 'image/png', sizeBytes: 9, generation: '42' },
+    });
+    expect(calls.find((call) => call.path === '/threads')).toEqual({
+      path: '/threads',
+      method: 'POST',
+      auth: 'Bearer secret',
+      body: {
+        message: 'hi',
+        project: 'me/repo',
+        attachments: [{ url: 'https://files.test/image-1.png', filename: 'image-1.png' }],
+      },
+    });
+  });
+
+  test('never repeats a failed create', async () => {
     const failing = fakeApi([], { fail: 1 });
     await expect(run(failing.api, { project: 'me/repo' })).rejects.toThrow('503');
     expect(failing.calls).toHaveLength(1);
+  });
+
+  test('uploads attachments as personal for a personal project and as workspace otherwise', async () => {
+    const imageData = Buffer.from('png-bytes').toString('base64');
+    const image = [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: imageData } }];
+    const personal = fakeApi([
+      { state: 'idle', stateAt: 14, messages: [text('u1', 'user', 'hi', 10), text('a1', 'assistant', 'seen', 12)] },
+    ], {
+      projects: [{ id: 'p1', namespace: 'me', name: 'repo', owner: { type: 'user' }, repository: { url: 'https://github.com/me/repo' } }],
+    });
+    await run(personal.api, { project: 'me/repo' }, undefined, image);
+    expect(personal.calls.filter((call) => call.path === '/attachments/resumable').map((call) => call.body.personal))
+      .toEqual([true, true]);
+
+    const workspace = fakeApi([
+      { state: 'idle', stateAt: 14, messages: [text('u1', 'user', 'hi', 10), text('a1', 'assistant', 'seen', 12)] },
+    ], {
+      projects: [{ id: 'p1', namespace: 'me', name: 'repo', owner: { type: 'workspace' }, repository: { url: 'https://github.com/me/repo' } }],
+    });
+    await run(workspace.api, { project: 'me/repo' }, undefined, image);
+    expect(workspace.calls.filter((call) => call.path === '/attachments/resumable').map((call) => call.body.personal))
+      .toEqual([undefined, undefined]);
+  });
+
+  test('uses the thread project owner when a continued turn uploads images', async () => {
+    const imageData = Buffer.from('png-bytes').toString('base64');
+    const continued = fakeApi([
+      { state: 'idle', stateAt: 13, messages: [text('mine', 'user', 'hi', 10), text('a1', 'assistant', 'done', 12)] },
+    ], {
+      threadProjectID: 'p1',
+      projects: [{ id: 'p1', owner: { type: 'user' } }],
+    });
+    const out = await run(continued.api, { continue: T }, undefined, [
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: imageData } },
+    ]);
+    expect(said(out)).toEqual(['done']);
+    expect(continued.calls.filter((call) => call.path === '/attachments/resumable').map((call) => call.body.personal))
+      .toEqual([true, true]);
+    expect(continued.calls.find((call) => call.path === `/threads/${T}/messages`)?.body).toEqual({
+      message: 'hi',
+      attachments: [{ url: 'https://files.test/image-1.png', filename: 'image-1.png' }],
+    });
+  });
+
+  test('retries attachment uploads in the other scope when the API rejects the first attachment', async () => {
+    const imageData = Buffer.from('png-bytes').toString('base64');
+    const { api, calls } = fakeApi([
+      { state: 'idle', stateAt: 14, messages: [text('u1', 'user', 'hi', 10), text('a1', 'assistant', 'seen', 12)] },
+    ], { rejectAttachmentOnce: true });
+    const out = await run(api, { project: 'me/repo' }, undefined, [
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: imageData } },
+    ]);
+    expect(said(out)).toEqual(['seen']);
+    const prepares = calls.filter((call) => call.path === '/attachments/resumable' && call.body.action === 'prepare');
+    expect(prepares.map((call) => call.body.personal)).toEqual([undefined, true]);
+    expect(calls.filter((call) => call.path === '/threads')).toHaveLength(2);
+  });
+
+  test('reads the upload generation from a JSON upload response body', async () => {
+    const bodies: any[] = [];
+    const fetcher = (async (url: string, init: RequestInit) => {
+      if (url.startsWith('https://uploads.test/')) return Response.json({ generation: 77 });
+      if (new URL(url).pathname === '/api/v2/attachments/resumable') {
+        const body = JSON.parse(String(init.body));
+        bodies.push(body);
+        return Response.json(body.action === 'prepare' ? { uploadURL: 'https://uploads.test/u1' } : { url: 'https://files.test/a.png' });
+      }
+      throw new Error(`unexpected ${url}`);
+    }) as unknown as typeof fetch;
+    const api = new AmpApi(() => 'secret', fetcher);
+    expect(await api.uploadAttachment(new Uint8Array([1, 2]), 'a.png', 'image/png')).toEqual({
+      url: 'https://files.test/a.png',
+      filename: 'a.png',
+    });
+    expect(bodies[1].generation).toBe('77');
+  });
+
+  test('parses pending approvals from an event stream split across chunks', async () => {
+    const approval = {
+      toolCallID: 'TU-0123456789abcdefghijkl',
+      toolName: 'shell_command',
+      args: { command: 'ls' },
+      reason: 'needs permission',
+      context: 'thread',
+      createdAt: at(1),
+    };
+    const sse = `data: ${JSON.stringify({ type: 'agent_state', state: 'awaiting_approval' })}\r\n\r\n`
+      + `data: ${JSON.stringify({ type: 'approvals', approvals: [approval] })}\r\n\r\n`
+      + `data: ${JSON.stringify({ type: 'ready', cursor: 2 })}\r\n\r\n`;
+    const encoder = new TextEncoder();
+    const chunked = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(sse.slice(0, 23)));
+        controller.enqueue(encoder.encode(sse.slice(23)));
+      },
+    });
+    const fetcher = (async () => new Response(chunked, { headers: { 'content-type': 'text/event-stream' } })) as unknown as typeof fetch;
+    const api = new AmpApi(() => 'secret', fetcher);
+    expect(await api.pendingApprovals(T)).toEqual([approval]);
+  });
+
+  test('asks the client about pending approvals and answers them', async () => {
+    const prompt = text('u1', 'user', 'hi', 10);
+    const toolCallId = 'TU-0123456789abcdefghijkl';
+    const tool = {
+      messageID: 'a1',
+      role: 'assistant',
+      createdAt: at(11),
+      content: [{ type: 'tool_use', id: toolCallId, name: 'shell_command', input: { command: 'ls' }, blockState: 'complete' }],
+    };
+    const approval = {
+      toolCallID: toolCallId,
+      toolName: 'shell_command',
+      args: { command: 'ls' },
+      reason: 'needs permission',
+      context: 'thread',
+      createdAt: at(11),
+    };
+    const { api, calls } = fakeApi([
+      { state: 'awaiting_approval', stateAt: 11, messages: [prompt, tool] },
+      { state: 'working', stateAt: 12, messages: [prompt, tool] },
+      { state: 'idle', stateAt: 15, messages: [prompt, tool, text('a2', 'assistant', 'done', 14)] },
+    ], { approvals: [approval] });
+    const asked: unknown[] = [];
+    const out: AmpStreamMessage[] = [];
+    for await (const message of createApiTransport(api, 1).execute({
+      sessionId: 's',
+      prompt: 'hi',
+      options: { cwd: '/', project: 'me/repo' },
+      signal: AbortSignal.timeout(5000),
+      onApproval: async (request) => {
+        asked.push(request);
+        return 'approve';
+      },
+    })) out.push(message);
+    expect(asked).toEqual([{
+      toolCallId,
+      toolName: 'shell_command',
+      args: { command: 'ls' },
+      reason: 'needs permission',
+      context: 'thread',
+    }]);
+    expect(calls.filter((call) => call.path.startsWith(`/threads/${T}/approvals/`))).toEqual([{
+      path: `/threads/${T}/approvals/${toolCallId}`,
+      method: 'POST',
+      auth: 'Bearer secret',
+      body: { decision: 'approve' },
+    }]);
+    expect(out.at(-1)).toMatchObject({ type: 'result', subtype: 'success', is_error: false });
+  });
+
+  test('does not settle an awaiting_approval turn as a successful result', async () => {
+    const prompt = text('u1', 'user', 'hi', 10);
+    const { api } = fakeApi([{ state: 'awaiting_approval', stateAt: 11, messages: [prompt] }]);
+    const controller = new AbortController();
+    const out: AmpStreamMessage[] = [];
+    const transport = createApiTransport(api, 1);
+    setTimeout(() => controller.abort(), 30);
+    await expect((async () => {
+      for await (const message of transport.execute({
+        sessionId: 's',
+        prompt: 'hi',
+        options: { cwd: '/', project: 'me/repo' },
+        signal: controller.signal,
+        onApproval: async () => 'unanswered',
+      })) out.push(message);
+    })()).rejects.toMatchObject({ name: 'AbortError' });
+    expect(out.some((message) => message.type === 'result')).toBe(false);
+  });
+
+  test('posts a steered message into the running thread with steer: true', async () => {
+    const prompt = text('u1', 'user', 'hi', 10);
+    const { api, calls } = fakeApi([{ state: 'working', stateAt: 11, messages: [prompt] }]);
+    const transport = createApiTransport(api, 5);
+    const controller = new AbortController();
+    const iterator = (async () => {
+      for await (const message of transport.execute({
+        sessionId: 's',
+        prompt: 'hi',
+        options: { cwd: '/', project: 'me/repo' },
+        signal: controller.signal,
+      })) void message;
+    })();
+    while (!calls.some((call) => call.path === '/threads' && call.method === 'POST')) {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await transport.steer!({ sessionId: 's', prompt: 'also check the log' });
+    expect(calls).toContainEqual({
+      path: `/threads/${T}/messages`,
+      method: 'POST',
+      auth: 'Bearer secret',
+      body: { message: 'also check the log', steer: true },
+    });
+    controller.abort();
+    await expect(iterator).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  test('passes steer: true on a steered follow-up turn', async () => {
+    const mine = text('mine', 'user', 'hi', 10);
+    const { api, calls } = fakeApi([
+      { state: 'idle', stateAt: 13, messages: [mine, text('a1', 'assistant', 'done', 12)] },
+    ]);
+    const out: AmpStreamMessage[] = [];
+    for await (const message of createApiTransport(api, 1).execute({
+      sessionId: 's',
+      prompt: 'hi',
+      options: { cwd: '/', continue: T },
+      signal: AbortSignal.timeout(5000),
+      steer: true,
+    })) out.push(message);
+    expect(calls[0]).toEqual({
+      path: `/threads/${T}/messages`,
+      method: 'POST',
+      auth: 'Bearer secret',
+      body: { message: 'hi', steer: true },
+    });
+    expect(out.at(-1)).toMatchObject({ type: 'result', subtype: 'success' });
   });
 });
 

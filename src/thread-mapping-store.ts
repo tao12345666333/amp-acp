@@ -45,8 +45,13 @@ export function isAcpSessionId(sessionId: string): boolean {
   return ACP_SESSION_ID_PATTERN.test(sessionId);
 }
 
+/** Stored keys are ACP session IDs or Amp thread IDs loaded directly by clients. */
+function isStoredSessionId(sessionId: string): boolean {
+  return isAcpSessionId(sessionId) || isAmpThreadId(sessionId);
+}
+
 function assertAcpSessionId(sessionId: string): void {
-  if (!isAcpSessionId(sessionId)) {
+  if (!isStoredSessionId(sessionId)) {
     throw new Error(`Invalid ACP session ID: ${sessionId}`);
   }
 }
@@ -133,7 +138,7 @@ export class FileThreadMappingStore implements ThreadMappingStore {
     for (const name of names) {
       if (!name.endsWith('.json')) continue;
       const sessionId = name.slice(0, -'.json'.length);
-      if (!isAcpSessionId(sessionId)) continue;
+      if (!isStoredSessionId(sessionId)) continue;
       try {
         const contents = await readFile(path.join(this.sessionsDir, name), 'utf8');
         mappings.push(validateMapping(JSON.parse(contents), sessionId));

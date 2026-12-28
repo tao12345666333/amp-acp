@@ -220,6 +220,24 @@ describe('AcpV2Adapter', () => {
     expect(response.capabilities?.session?.delete).toEqual({});
   });
 
+  test('advertises and serves session/status and session/options', async () => {
+    const response = await agent.request(AGENT_METHODS.initialize, {
+      protocolVersion: 2,
+      info: { name: 'v2-test', version: '0.0.0' },
+      capabilities: {},
+    });
+    expect(response.capabilities?.session?.status).toEqual({});
+    expect(response.capabilities?.session?.options).toEqual({});
+
+    const sessionId = await newSession();
+    expect(await agent.request(AGENT_METHODS.session_status, { sessionId })).toEqual({ status: 'open' });
+    const options = await agent.request(AGENT_METHODS.session_options, { cwd: '/tmp' });
+    expect(options.configOptions?.find((option) => (option as { configId?: string }).configId === 'amp-model')).toBeDefined();
+    expect((options.configOptions?.find((option) => (option as { configId?: string }).configId === 'speed') as { currentValue?: string } | undefined)?.currentValue).toBe('standard');
+    await expect(agent.request(AGENT_METHODS.session_status, { sessionId: 'S-unknown-000000' }))
+      .rejects.toMatchObject({ code: -32002 });
+  });
+
   test('replays history from the start and reports idle before the resume response', async () => {
     const sessionId = 'S-replay-000001';
     await store.save({ sessionId, threadId: THREAD_ID, cwd: '/tmp', title: 'Old title' });

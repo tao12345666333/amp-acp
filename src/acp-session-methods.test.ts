@@ -105,6 +105,33 @@ describe('session archive and title over ACP', () => {
     expect(renamed).toEqual([]);
   });
 
+  it('serves session/status and session/options through the v1 app', async () => {
+    const clientToAgent = new TransformStream<Uint8Array, Uint8Array>();
+    const agentToClient = new TransformStream<Uint8Array, Uint8Array>();
+    const agent = v1Client()
+      .onNotification(methods.client.session.update, ({ params }) => {
+        updates.push(params as RecordedUpdate);
+      })
+      .connect(v1Stream(clientToAgent.writable, agentToClient.readable)).agent;
+    createAgentApp(createAgent).app.connect(v1Stream(agentToClient.writable, clientToAgent.readable));
+
+    const init = await agent.request(methods.agent.initialize, { protocolVersion: 1, clientCapabilities: {} });
+    expect(init.agentCapabilities?.sessionCapabilities).toMatchObject({ status: {}, options: {} });
+
+    const { sessionId } = await agent.request(methods.agent.session.new, { cwd: '/tmp/project', mcpServers: [] });
+    expect(await agent.request(methods.agent.session.status, { sessionId })).toEqual({ status: 'open' });
+    const options = await agent.request(methods.agent.session.options, { cwd: '/tmp/project' });
+    expect(options.configOptions?.find((option) => option.id === 'speed')?.currentValue).toBe('standard');
+    await expect(agent.request(methods.agent.session.options, { cwd: '/tmp/project', sessionId: 'S-unknown-000000' }))
+      .rejects.toMatchObject({ code: -32002, data: { sessionId: 'S-unknown-000000' } });
+
+    await agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: 'text', text: 'hi' }] });
+    await agent.request(methods.agent.session.close, { sessionId });
+    expect(await agent.request(methods.agent.session.status, { sessionId })).toEqual({ status: 'saved' });
+    expect((await agent.request(methods.agent.session.list, {})).sessions.map((entry) => entry.sessionId))
+      .toEqual([sessionId]);
+  });
+
   it('serves archive, unarchive, and set_title through the v2 bridge', async () => {
     const clientToAgent = new TransformStream<Uint8Array, Uint8Array>();
     const agentToClient = new TransformStream<Uint8Array, Uint8Array>();

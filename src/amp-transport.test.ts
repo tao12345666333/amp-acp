@@ -342,6 +342,109 @@ process.exit(3);
     expect(buildAmpSdkOptions(baseOptions)).not.toHaveProperty('title');
   });
 
+  it('passes speed, labels, visibility, and Space for a new thread', () => {
+    expect(buildAmpCliArgs({
+      ...baseOptions,
+      speed: 'fast',
+      labels: ['one', 'two'],
+      visibility: 'workspace',
+      space: 'space-123',
+    })).toEqual([
+      '--execute',
+      '--stream-json',
+      '--stream-json-input',
+      '--no-archive-after-execute',
+      '--features',
+      'fast',
+      '--visibility',
+      'workspace',
+      '--label',
+      'one',
+      '--label',
+      'two',
+      '--space',
+      'space-123',
+      '--plugin-ready-timeout',
+      '10',
+    ]);
+  });
+
+  it('passes Orb sizing, provider, and Chrome profile options', () => {
+    expect(buildAmpCliArgs({
+      ...baseOptions,
+      executor: 'orb',
+      project: 'acme/widgets',
+      orbSize: 'a1.small',
+      orbProvider: 'builtin',
+      orbProfile: 'Default',
+    })).toEqual([
+      '--execute',
+      '--stream-json',
+      '--orb-execute',
+      '--project',
+      'acme/widgets',
+      '--no-archive-after-execute',
+      '--orb-size',
+      'a1.small',
+      '--orb-provider',
+      'builtin',
+      '--profile',
+      'Default',
+      '--plugin-ready-timeout',
+      '10',
+    ]);
+  });
+
+  it('passes Runner execution options and SDK metadata', () => {
+    expect(buildAmpCliArgs({
+      ...baseOptions,
+      runnerId: 'runner-1',
+      runnerDir: '/work',
+    })).toEqual([
+      '--execute',
+      '--stream-json',
+      '--executor',
+      'runner:runner-1',
+      '--no-archive-after-execute',
+      '--runner-dir',
+      '/work',
+      '--plugin-ready-timeout',
+      '10',
+    ]);
+    expect(buildAmpSdkOptions({
+      ...baseOptions,
+      labels: ['one'],
+      visibility: 'private',
+      runnerId: 'runner-1',
+      runnerDir: '/work',
+    })).toMatchObject({
+      labels: ['one'],
+      visibility: 'private',
+      executor: 'runner',
+      runnerId: 'runner-1',
+      runnerDir: '/work',
+    });
+  });
+
+  it('does not send creation-only options when continuing a thread', () => {
+    const args = buildAmpCliArgs({
+      ...baseOptions,
+      continue: 'T-123',
+      speed: 'plaid',
+      labels: ['one'],
+      visibility: 'private',
+      space: 'space-123',
+      runnerId: 'runner-1',
+      runnerDir: '/work',
+    });
+    expect(args).not.toContain('--features');
+    expect(args).not.toContain('--label');
+    expect(args).not.toContain('--visibility');
+    expect(args).not.toContain('--space');
+    expect(args).not.toContain('--executor');
+    expect(args).not.toContain('--runner-dir');
+  });
+
   it('passes a selected model through --model, not --mode or --features', () => {
     expect(buildAmpCliArgs({
       ...baseOptions,

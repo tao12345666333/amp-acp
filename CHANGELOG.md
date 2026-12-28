@@ -4,6 +4,7 @@
 
 ### Added
 
+- Expose thread creation options: a `speed` ACP config option (`standard`, `fast`, `plaid`, `pro`), plus environment variables for Orb size/provider/Chrome profile, Runner execution, labels, visibility, and Space. They map to Amp CLI flags, SDK options, and Amp API `POST /threads` fields, and are sent only when creating a new thread.
 - ACP v2 bridge: `session/resume` with `replayFrom: { "type": "start" }` replays the full thread history, like v1 `session/load`.
 - ACP v2 bridge: register `session/delete` and advertise `capabilities.session.delete`.
 - Serve the ACP `session/archive`, `session/unarchive`, and `session/set_title` methods on ACP v1 and the v2 bridge, and advertise the `archive` and `title` session capabilities. Archive maps to `amp threads archive [--unarchive]`. Set title maps to `amp threads rename`, or to `--title` when Amp has not created the thread yet. On the v2 bridge, archiving a live session waits for the cancelled turn's final updates, like `session/close`.

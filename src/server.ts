@@ -46,6 +46,8 @@ import {
   type AmpExecutionOptions,
   type AmpPromptContent,
   type AmpThreadLifecycleOptions,
+  type AmpThreadSpeed,
+  type AmpThreadVisibility,
   type AmpTransport,
 } from './amp-transport.js';
 import type { AcpClient } from './acp-client.js';
@@ -78,7 +80,10 @@ const CONFIG_AMP_MODEL = 'amp-model';
 /** Select value meaning "no explicit selection; Amp picks the model". */
 const MODEL_DEFAULT_VALUE = 'default';
 const CONFIG_EXECUTOR = 'execution-environment';
+const CONFIG_SPEED = 'speed';
 const CONFIG_REASONING_EFFORT = 'reasoning-effort';
+const THREAD_SPEEDS = ['standard', 'fast', 'plaid', 'pro'] as const;
+const THREAD_VISIBILITIES = ['private', 'unlisted', 'public', 'workspace', 'group'] as const;
 /** Maximum number of prompts accepted behind the active turn for one session. */
 const MAX_QUEUED_PROMPTS = 32;
 const MAX_SESSION_TITLE_LENGTH = 60;
@@ -275,6 +280,48 @@ function isExecutor(executor: string): executor is Executor {
   return EXECUTORS.some((candidate) => candidate === executor);
 }
 
+function isThreadSpeed(speed: string): speed is AmpThreadSpeed {
+  return THREAD_SPEEDS.some((candidate) => candidate === speed);
+}
+
+function isThreadVisibility(visibility: string): visibility is AmpThreadVisibility {
+  return THREAD_VISIBILITIES.some((candidate) => candidate === visibility);
+}
+
+/** Thread creation metadata passed through the environment, applied only to a new thread. */
+function applyThreadCreationEnvironment(options: AmpExecutionOptions, executor: Executor): void {
+  const labels = process.env.AMP_ACP_THREAD_LABELS
+    ?.split(',')
+    .map((label) => label.trim())
+    .filter(Boolean);
+  if (labels && labels.length > 0) options.labels = labels;
+
+  const visibility = process.env.AMP_ACP_THREAD_VISIBILITY?.trim();
+  if (visibility) {
+    if (isThreadVisibility(visibility)) options.visibility = visibility;
+    else console.error(`[acp] ignoring invalid AMP_ACP_THREAD_VISIBILITY=${JSON.stringify(visibility)}`);
+  }
+
+  const space = process.env.AMP_ACP_THREAD_SPACE?.trim();
+  if (space) options.space = space;
+
+  if (executor === 'orb') {
+    const orbSize = process.env.AMP_ACP_ORB_SIZE?.trim();
+    if (orbSize) options.orbSize = orbSize;
+    const orbProvider = process.env.AMP_ACP_ORB_PROVIDER?.trim();
+    if (orbProvider) options.orbProvider = orbProvider;
+    const orbProfile = process.env.AMP_ACP_ORB_PROFILE?.trim();
+    if (orbProfile) options.orbProfile = orbProfile;
+  } else {
+    const runnerId = process.env.AMP_ACP_RUNNER_ID?.trim();
+    if (runnerId) {
+      options.runnerId = runnerId;
+      const runnerDir = process.env.AMP_ACP_RUNNER_DIR?.trim();
+      if (runnerDir) options.runnerDir = runnerDir;
+    }
+  }
+}
+
 function isReasoningEffort(effort: string): effort is ReasoningEffort {
   return REASONING_EFFORTS.some((candidate) => candidate === effort);
 }
@@ -317,7 +364,7 @@ function supportedEffort(s: Pick<SessionState, 'model' | 'models'>, effort: Reas
 }
 
 function buildSessionConfigOptions(
-  s: Pick<SessionState, 'mode' | 'model' | 'agentMode' | 'models' | 'agentModes' | 'executor' | 'effort'>,
+  s: Pick<SessionState, 'mode' | 'model' | 'agentMode' | 'models' | 'agentModes' | 'executor' | 'speed' | 'effort'>,
 ): SessionConfigOption[] {
   const currentModel = s.model ?? s.agentMode;
   const modelOptions: { value: string; name: string; description?: string }[] = [
@@ -382,6 +429,36 @@ function buildSessionConfigOptions(
           value: 'bypass',
           name: 'Bypass',
           description: 'Force-allow every tool call, overriding any configured permissions plugin.',
+        },
+      ],
+    },
+    {
+      type: 'select',
+      id: CONFIG_SPEED,
+      name: 'Speed',
+      description: 'Select the serving speed for a new Amp thread. Amp fixes speed when it creates the thread.',
+      category: 'mode',
+      currentValue: s.speed,
+      options: [
+        {
+          value: 'standard',
+          name: 'Standard',
+          description: 'Use standard serving speed.',
+        },
+        {
+          value: 'fast',
+          name: 'Fast',
+          description: 'Faster serving for supported models, billed at a premium.',
+        },
+        {
+          value: 'plaid',
+          name: 'Plaid',
+          description: 'Ultrafast serving for supported models, billed at a steep premium.',
+        },
+        {
+          value: 'pro',
+          name: 'Pro',
+          description: 'GPT-5.6 Pro mode (OpenAI API only, not supported by ChatGPT subscriptions).',
         },
       ],
     },
@@ -456,6 +533,7 @@ interface SessionState {
   /** Agent modes registered by installed Amp plugins. */
   agentModes: AmpModel[];
   effort: ReasoningEffort;
+  speed: AmpThreadSpeed;
   executor: Executor;
   mcpConfig: AmpMcpConfig;
   cwd: string;
@@ -611,6 +689,7 @@ export class AmpAcpAgent {
       models: this.discoverModels(cwd),
       agentModes: this.discoverPluginModes(cwd).map(agentModeToModel),
       effort: 'auto',
+      speed: 'standard',
       executor: process.env.AMP_ACP_DEFAULT_EXECUTOR === 'orb' ? 'orb' : 'local',
       mcpConfig,
       cwd,
@@ -758,6 +837,7 @@ export class AmpAcpAgent {
       // silently lose the user's choice (and rewrite the mapping below) when
       // discovery lags or reports a shorter effort list for the model.
       effort: mapping.effort && isReasoningEffort(mapping.effort) ? mapping.effort : 'auto',
+      speed: mapping.speed && isThreadSpeed(mapping.speed) ? mapping.speed : 'standard',
       executor: mapping.executor && isExecutor(mapping.executor) ? mapping.executor : 'local',
       mcpConfig: convertAcpMcpServersToAmpConfig(params.mcpServers),
       cwd,
@@ -779,6 +859,7 @@ export class AmpAcpAgent {
       ...(s.model ? { model: s.model } : {}),
       ...(s.agentMode ? { agentMode: s.agentMode } : {}),
       effort: s.effort,
+      ...(s.speed !== 'standard' ? { speed: s.speed } : {}),
       executor: s.executor,
       cwd: s.cwd,
       ...(s.title ? { title: s.title } : {}),
@@ -1278,8 +1359,10 @@ export class AmpAcpAgent {
       if (s.model || effort) {
         console.error('[acp] the continued thread keeps the model and effort Amp pinned for it; ignoring the selected model/effort on this first turn');
       }
-    } else if (s.title) {
-      options.title = s.title;
+    } else {
+      if (s.title) options.title = s.title;
+      if (s.speed !== 'standard') options.speed = s.speed;
+      applyThreadCreationEnvironment(options, s.executor);
     }
 
     const turnUsage = new TurnUsage();
@@ -1435,7 +1518,14 @@ export class AmpAcpAgent {
       throw new Error(`Unsupported value for ${params.configId}`);
     }
 
-    const next = { executor: s.executor, mode: s.mode, model: s.model, agentMode: s.agentMode, effort: s.effort };
+    const next = {
+      executor: s.executor,
+      mode: s.mode,
+      model: s.model,
+      agentMode: s.agentMode,
+      effort: s.effort,
+      speed: s.speed,
+    };
     switch (params.configId) {
       case CONFIG_EXECUTOR:
         if (!isExecutor(params.value)) {
@@ -1477,6 +1567,12 @@ export class AmpAcpAgent {
         }
         next.effort = params.value;
         break;
+      case CONFIG_SPEED:
+        if (!isThreadSpeed(params.value)) {
+          throw RequestError.invalidParams(undefined, `Unsupported speed: ${params.value}`);
+        }
+        next.speed = params.value;
+        break;
       default:
         throw new Error(`Unsupported config option: ${params.configId}`);
     }
@@ -1489,15 +1585,21 @@ export class AmpAcpAgent {
     // running, before Amp reports the thread ID. A cancelled turn left the
     // thread uncreated, so its options may change again.
     const creatingThread = s.active !== null && !s.active.controller.signal.aborted;
-    if ((s.threadId || creatingThread) && (next.model !== s.model || next.agentMode !== s.agentMode || next.effort !== s.effort)) {
-      throw RequestError.invalidParams(undefined, 'Amp fixes the model, reasoning effort, and agent mode when it creates the thread. Start a new session to change them.');
+    if ((s.threadId || creatingThread) && (
+      next.model !== s.model
+      || next.agentMode !== s.agentMode
+      || next.effort !== s.effort
+      || next.speed !== s.speed
+    )) {
+      throw RequestError.invalidParams(undefined, 'Amp fixes the model, reasoning effort, agent mode, and speed when it creates the thread. Start a new session to change them.');
     }
 
     const changed = next.executor !== s.executor
       || next.mode !== s.mode
       || next.model !== s.model
       || next.agentMode !== s.agentMode
-      || next.effort !== s.effort;
+      || next.effort !== s.effort
+      || next.speed !== s.speed;
     if (changed) this.resetCliProcessForConfigChange(params.sessionId, s);
     Object.assign(s, next);
 

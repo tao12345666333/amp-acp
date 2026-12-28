@@ -107,7 +107,7 @@ Clients that advertise `clientCapabilities.auth.terminal: true` receive a standa
 - **Rich tool updates** — tool calls include the tool name, start as `in_progress`, report raw output, and turn `Write`/`Edit`/`MultiEdit` inputs into ACP diffs; assistant chunks carry Amp's message ID
 - **Image support** — Sends attached PNG, JPEG, GIF, and WebP images to Amp in local and Orb sessions, and handles image content blocks from Amp (base64 and URL)
 - **MCP passthrough** — MCP servers configured in Zed are automatically passed through to Amp
-- **Session configuration** — Choose local or Orb execution, configure permissions (*Default* or *Bypass*), select the model Amp runs, and set reasoning effort via ACP config options. The Model selector lists every model the installed Amp CLI offers (discovered via `amp plugins show-agent-options --json`) plus any agent modes registered by Amp plugins (project, system, personal, or workspace — such as `grok45` from the Workspace `official-modes` plugin). Leaving it on *Default* lets Amp pick. Model selection requires an Amp CLI with `--model` support; run `amp update` if selecting a model reports that the flag is unavailable. Amp fixes the model, the reasoning effort, and the model an agent mode routes to when it creates the thread, so amp-acp rejects **Model** (including agent modes) or **Reasoning Effort** changes once the first prompt starts, including while that turn is still running; start a new session to switch. Configuration changes rejected during an active CLI prompt leave both current and saved session settings unchanged.
+- **Session configuration** — Choose local or Orb execution, configure permissions (*Default* or *Bypass*), select the model Amp runs, set reasoning effort, and choose serving speed (*Standard*, *Fast*, *Plaid*, or *Pro*) via ACP config options. The Model selector lists every model the installed Amp CLI offers (discovered via `amp plugins show-agent-options --json`) plus any agent modes registered by Amp plugins (project, system, personal, or workspace — such as `grok45` from the Workspace `official-modes` plugin). Leaving it on *Default* lets Amp pick. Model selection requires an Amp CLI with `--model` support; run `amp update` if selecting a model reports that the flag is unavailable. Amp fixes the model, the reasoning effort, the agent mode, and speed when it creates the thread, so amp-acp rejects **Model** (including agent modes), **Reasoning Effort**, or **Speed** changes once the first prompt starts, including while that turn is still running; start a new session to switch. Configuration changes rejected during an active CLI prompt leave both current and saved session settings unchanged.
 - **Reasoning stream** — Amp thinking blocks are streamed as ACP `agent_thought_chunk` updates. Set `AMP_ACP_DISABLE_THINKING=1` to request plain `--stream-json` output instead
 - **Reasoning effort** — pick one of the efforts the selected model supports through the ACP config options; amp-acp passes it as `--effort <value>` when Amp creates the thread
 - **Prompt queue** — concurrent prompts for one session are serialized, and `session/cancel` cancels both the active turn and queued prompts
@@ -244,6 +244,23 @@ These methods work on any stored session, loaded or not. An unknown session retu
 - `session/set_title` collapses whitespace and truncates to 60 characters, then returns the stored title. An empty title returns `-32602`. If the thread exists, amp-acp runs `amp threads rename <thread-id> -- <title>`. If not, it stores the title and passes it as `--title` when Amp creates the thread. A loaded session also gets a `session_info_update`.
 
 The archive state and a pending title are stored with the session mapping. The ACP v2 bridge serves the same methods and advertises `capabilities.session.archive` and `title`.
+
+### Thread creation options
+
+Speed is an ACP config option (`speed`) for new sessions: `standard` (default) omits the flag, and `fast`, `plaid`, and `pro` map to `--features <value>` on the CLI and `speed` in the Amp API. Amp fixes speed when it creates the thread; changing it afterward returns `-32602`.
+
+These environment variables configure additional thread creation options. They apply only when amp-acp creates a new Amp thread and are omitted on continued turns:
+
+| Environment variable | CLI flag / API field | Notes |
+|---|---|---|
+| `AMP_ACP_THREAD_LABELS` | `--label` (repeated) / `labels` | Comma-separated labels |
+| `AMP_ACP_THREAD_VISIBILITY` | `--visibility` / `visibility` | `private`, `unlisted`, `public`, `workspace`, or `group`; invalid values are ignored |
+| `AMP_ACP_THREAD_SPACE` | `--space` / `spaceID` | Space URL or ID |
+| `AMP_ACP_ORB_SIZE` | `--orb-size` / `orbSize` | Orb sessions only |
+| `AMP_ACP_ORB_PROVIDER` | `--orb-provider` / `orbProvider` | Orb sessions only |
+| `AMP_ACP_ORB_PROFILE` | `--profile` | Orb sessions only; Desktop Chrome profile |
+| `AMP_ACP_RUNNER_ID` | `--executor runner:<id>` / SDK `runnerId` | Local sessions only; starts the new thread on a runner |
+| `AMP_ACP_RUNNER_DIR` | `--runner-dir` / SDK `runnerDir` | Used with `AMP_ACP_RUNNER_ID` |
 
 ### Amp execution transport
 

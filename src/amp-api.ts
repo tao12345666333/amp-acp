@@ -14,6 +14,20 @@ export interface ApiThread {
 
 type ApiMessage = ExportedThreadMessage & { messageID?: string; createdAt?: string };
 
+export interface CreateThreadBody {
+  message: string;
+  project?: string;
+  model?: string;
+  reasoningEffort?: string;
+  speed?: string;
+  title?: string;
+  labels?: string[];
+  visibility?: string;
+  orbSize?: string;
+  orbProvider?: string;
+  spaceID?: string;
+}
+
 export class AmpApiError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
@@ -84,7 +98,7 @@ export class AmpApi {
     }
   }
 
-  createThread(body: { message: string; project?: string; model?: string; reasoningEffort?: string }, signal?: AbortSignal) {
+  createThread(body: CreateThreadBody, signal?: AbortSignal) {
     return this.request<{ thread: { id: string } }>('/threads', body, signal);
   }
 
@@ -205,6 +219,13 @@ export function createApiTransport(api: AmpApi, intervalMs = 2_000): AmpTranspor
           ...(project ? { project } : {}),
           ...(model ? { model } : {}),
           ...(options.effort ? { reasoningEffort: options.effort } : {}),
+          ...(options.speed && options.speed !== 'standard' ? { speed: options.speed } : {}),
+          ...(options.title ? { title: options.title } : {}),
+          ...(options.labels?.length ? { labels: options.labels } : {}),
+          ...(options.visibility ? { visibility: options.visibility } : {}),
+          ...(options.orbSize ? { orbSize: options.orbSize } : {}),
+          ...(options.orbProvider ? { orbProvider: options.orbProvider } : {}),
+          ...(options.space ? { spaceID: options.space } : {}),
         }, signal)).thread.id;
       }
       yield { type: 'system', subtype: 'init', session_id: threadId };

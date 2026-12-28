@@ -124,6 +124,111 @@ describe('AmpAcpAgent with plugin agent modes', () => {
     expect(capturedCalls[0]!.options.pluginReadyTimeout).toBe(25);
   });
 
+  it('passes speed and thread metadata env options only when creating a thread', async () => {
+    const saved = {
+      labels: process.env.AMP_ACP_THREAD_LABELS,
+      visibility: process.env.AMP_ACP_THREAD_VISIBILITY,
+      space: process.env.AMP_ACP_THREAD_SPACE,
+      runnerId: process.env.AMP_ACP_RUNNER_ID,
+      runnerDir: process.env.AMP_ACP_RUNNER_DIR,
+    };
+    process.env.AMP_ACP_THREAD_LABELS = ' alpha , beta ';
+    process.env.AMP_ACP_THREAD_VISIBILITY = 'workspace';
+    process.env.AMP_ACP_THREAD_SPACE = 'space-123';
+    process.env.AMP_ACP_RUNNER_ID = 'runner-1';
+    process.env.AMP_ACP_RUNNER_DIR = '/work';
+    try {
+      const agent = new AmpAcpAgent(mockClient, capturingCliTransport(), {
+        discoverModels: () => [],
+        discoverPluginModes: () => [],
+      });
+      await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });
+      const session = await agent.newSession({ cwd: '/tmp', mcpServers: [] });
+      await agent.setSessionConfigOption({ sessionId: session.sessionId, configId: 'speed', value: 'fast' });
+      await agent.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text: 'first' }] });
+      await agent.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text: 'second' }] });
+
+      expect(capturedCalls).toHaveLength(2);
+      expect(capturedCalls[0]!.options).toMatchObject({
+        speed: 'fast',
+        labels: ['alpha', 'beta'],
+        visibility: 'workspace',
+        space: 'space-123',
+        runnerId: 'runner-1',
+        runnerDir: '/work',
+      });
+      expect(capturedCalls[1]!.options).toMatchObject({
+        continue: 'T-01234567-89ab-cdef-0123-456789abcdef',
+      });
+      expect(capturedCalls[1]!.options.speed).toBeUndefined();
+      expect(capturedCalls[1]!.options.labels).toBeUndefined();
+      expect(capturedCalls[1]!.options.visibility).toBeUndefined();
+      expect(capturedCalls[1]!.options.space).toBeUndefined();
+      expect(capturedCalls[1]!.options.runnerId).toBeUndefined();
+
+      await expect(agent.setSessionConfigOption({
+        sessionId: session.sessionId,
+        configId: 'speed',
+        value: 'plaid',
+      })).rejects.toMatchObject({ code: -32602 });
+    } finally {
+      const restore = (name: string, value: string | undefined) => {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      };
+      restore('AMP_ACP_THREAD_LABELS', saved.labels);
+      restore('AMP_ACP_THREAD_VISIBILITY', saved.visibility);
+      restore('AMP_ACP_THREAD_SPACE', saved.space);
+      restore('AMP_ACP_RUNNER_ID', saved.runnerId);
+      restore('AMP_ACP_RUNNER_DIR', saved.runnerDir);
+    }
+  });
+
+  it('passes Orb size, provider, and profile env options for Orb sessions', async () => {
+    const saved = {
+      size: process.env.AMP_ACP_ORB_SIZE,
+      provider: process.env.AMP_ACP_ORB_PROVIDER,
+      profile: process.env.AMP_ACP_ORB_PROFILE,
+      runnerId: process.env.AMP_ACP_RUNNER_ID,
+    };
+    process.env.AMP_ACP_ORB_SIZE = 'a1.small';
+    process.env.AMP_ACP_ORB_PROVIDER = 'builtin';
+    process.env.AMP_ACP_ORB_PROFILE = 'Default';
+    process.env.AMP_ACP_RUNNER_ID = 'should-not-apply';
+    try {
+      const transport = capturingCliTransport();
+      const agent = new AmpAcpAgent(mockClient, transport, {
+        orbTransport: transport,
+        discoverModels: () => [],
+        discoverPluginModes: () => [],
+      });
+      await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });
+      const session = await agent.newSession({ cwd: '/tmp', mcpServers: [] });
+      await agent.setSessionConfigOption({
+        sessionId: session.sessionId,
+        configId: 'execution-environment',
+        value: 'orb',
+      });
+      await agent.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text: 'hello' }] });
+      expect(capturedCalls[0]!.options).toMatchObject({
+        executor: 'orb',
+        orbSize: 'a1.small',
+        orbProvider: 'builtin',
+        orbProfile: 'Default',
+      });
+      expect(capturedCalls[0]!.options.runnerId).toBeUndefined();
+    } finally {
+      const restore = (name: string, value: string | undefined) => {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      };
+      restore('AMP_ACP_ORB_SIZE', saved.size);
+      restore('AMP_ACP_ORB_PROVIDER', saved.provider);
+      restore('AMP_ACP_ORB_PROFILE', saved.profile);
+      restore('AMP_ACP_RUNNER_ID', saved.runnerId);
+    }
+  });
+
   it('passes a selected plugin mode key to the SDK as the agent mode', async () => {
     const agent = new AmpAcpAgent(
       mockClient,

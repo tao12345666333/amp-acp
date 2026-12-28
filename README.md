@@ -5,7 +5,7 @@
 
 ![Screenshot](img/screenshot.png)
 
-Use [Amp](https://ampcode.com) from any [ACP](https://agentclientprotocol.com/)-compatible client. amp-acp negotiates ACP v1 or the experimental ACP v2 draft from the client's `initialize` request and has been verified with [T3 Code](https://github.com/pingdotgg/t3code), [Zed](https://zed.dev), and [Lody](https://github.com/LodyAI/Lody).
+Use [Amp](https://ampcode.com) from any [ACP](https://agentclientprotocol.com/)-compatible client. amp-acp negotiates ACP v1 or the experimental ACP v2 draft from the client's `initialize` request and has been verified with [T3 Code](https://github.com/pingdotgg/t3code), [Zed](https://zed.dev), [Lody](https://github.com/LodyAI/Lody), and [Paseo](https://github.com/getpaseo/paseo).
 
 ## Prerequisites
 
@@ -24,11 +24,12 @@ These clients can connect through the same stdio entry point, with no client-spe
 
 | Client | How it connects | Verified ACP workflows |
 |---|---|---|
-| [T3 Code](https://github.com/pingdotgg/t3code) (Beta) | Local ACP provider | Sessions, prompt queue, cancellation, native cancel-then-prompt steering, plan updates, rich tool output |
+| [T3 Code](https://github.com/pingdotgg/t3code) (Beta) | Local ACP provider | Sessions, prompt queue, cancellation, native cancel-then-prompt steering, plan updates, rich tool output, Native sessions listing and existing Amp thread import via `session/resume` |
 | [Zed](https://zed.dev) | External agent and ACP Registry | Sessions, MCP passthrough, image prompts, reasoning effort, slash commands, session load/resume |
 | [Lody](https://github.com/LodyAI/Lody) | Custom ACP agent | Sessions, tool calls, reasoning effort, cancellation, native cancel-then-prompt steering |
+| [Paseo](https://github.com/getpaseo/paseo) | Custom ACP provider (`extends: "acp"`) | Sessions, provider/model discovery, existing Amp thread import via `session/load`, and follow-up continuation |
 
-The adapters share the same session lifecycle implementation. Zed and Lody currently negotiate ACP v1; T3 Code 0.1.18 and newer request ACP v2. Set `AMP_ACP_PROTOCOL=v1` or `v2` to override negotiation for debugging and testing.
+The adapters share the same session lifecycle implementation. Zed, Lody, and Paseo currently negotiate ACP v1; T3 Code 0.1.18 and newer request ACP v2. Set `AMP_ACP_PROTOCOL=v1` or `v2` to override negotiation for debugging and testing.
 
 ## Installation
 
@@ -91,7 +92,7 @@ Requires Node.js 18+.
 
 ### Other ACP clients
 
-T3 Code, Lody, and other ACP v1 clients can register the same executable as a custom stdio agent. Use the downloaded binary or `npx -y amp-acp` as the command, and pass `AMP_CLI_PATH` in the agent environment when the client does not inherit your shell `PATH`. The adapter does not require a client-specific build.
+T3 Code, Lody, Paseo, and other ACP clients can register the same executable as a custom stdio agent. Use the downloaded binary or `npx -y amp-acp` as the command, and pass `AMP_CLI_PATH` in the agent environment when the client does not inherit your shell `PATH`. The adapter does not require a client-specific build.
 
 ## Authentication
 
@@ -397,7 +398,7 @@ The v2 adapter keeps the existing session, model, queue, and Amp transport behav
 - A failed turn ends with an idle `state_update` that has `stopReason: "error"` and an `error` object (`code`, `message`), with no separate error notice.
 - `session/list`, `session/unarchive`, `session/set_title`, `session/status`, `session/options`, and `session/set_config_option` forward to the existing implementation. Listing discovers adapter-persisted sessions, with working-directory filtering, titles, timestamps, and cursor pagination, and includes existing Amp threads when `AMP_ACP_LIST_AMP_THREADS=1` or the Amp API is configured.
 
-v1 behavior is unchanged for Zed, Lody, and other clients that negotiate ACP v1. The v2 adapter is a compatibility bridge, not yet a native v2 implementation: Amp's internal queue and cancellation still drive turns, and there is no v2-native steering or persisted plan identity. The v2 bridge does not register or advertise the v1 `amp-acp/thread-lifecycle` and `amp-acp/steering` extensions. `session/prompt` still returns a `messageId` immediately.
+v1 behavior is unchanged for Zed, Lody, Paseo, and other clients that negotiate ACP v1. The v2 adapter is a compatibility bridge, not yet a native v2 implementation: Amp's internal queue and cancellation still drive turns, and there is no v2-native steering or persisted plan identity. The v2 bridge does not register or advertise the v1 `amp-acp/thread-lifecycle` and `amp-acp/steering` extensions. `session/prompt` still returns a `messageId` immediately.
 
 #### Live threads
 

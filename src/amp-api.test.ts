@@ -58,6 +58,39 @@ describe('API transport', () => {
     expect(out.at(-1)).toMatchObject({ type: 'result', is_error: false });
   });
 
+  test('forwards thread creation speed, metadata, and Orb fields', async () => {
+    const prompt = text('u1', 'user', 'hi', 10);
+    const { api, calls } = fakeApi([
+      { state: 'idle', stateAt: 14, messages: [prompt, text('a1', 'assistant', 'done', 12)] },
+    ]);
+    await run(api, {
+      project: 'me/repo',
+      speed: 'fast',
+      title: 'Clean title',
+      labels: ['one', 'two'],
+      visibility: 'workspace',
+      orbSize: 'a1.small',
+      orbProvider: 'builtin',
+      space: 'space-123',
+    });
+    expect(calls[0]).toEqual({
+      path: '/threads',
+      method: 'POST',
+      auth: 'Bearer secret',
+      body: {
+        message: 'hi',
+        project: 'me/repo',
+        speed: 'fast',
+        title: 'Clean title',
+        labels: ['one', 'two'],
+        visibility: 'workspace',
+        orbSize: 'a1.small',
+        orbProvider: 'builtin',
+        spaceID: 'space-123',
+      },
+    });
+  });
+
   test('a follow-up ignores earlier replies and a stale idle state', async () => {
     const old = [text('u0', 'user', 'before', 1), text('a0', 'assistant', 'old answer', 2)];
     const mine = text('mine', 'user', 'hi', 10);

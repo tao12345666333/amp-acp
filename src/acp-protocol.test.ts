@@ -267,14 +267,16 @@ describe('ACP Protocol End-to-End', () => {
     expect(response.sessionId).toMatch(/^S-/);
     expect(response.models).toBeUndefined();
     expect(response.modes).toBeUndefined();
-    expect(response.configOptions).toHaveLength(4);
+    expect(response.configOptions).toHaveLength(5);
     expect(response.configOptions?.map((option) => option.id)).toEqual([
       'execution-environment',
       'permission',
+      'speed',
       'amp-model',
       'reasoning-effort',
     ]);
     expect(response.configOptions?.map((option) => option.category)).toEqual([
+      'mode',
       'mode',
       'mode',
       'model',
@@ -316,10 +318,30 @@ describe('ACP Protocol End-to-End', () => {
       value: 'anthropic/claude-opus-5-5',
     });
 
-    expect(result.configOptions).toHaveLength(4);
+    expect(result.configOptions).toHaveLength(5);
     expect(result.configOptions.find((option) => option.id === 'amp-model')).toMatchObject({
       currentValue: 'anthropic/claude-opus-5-5',
     });
+  });
+
+  it('should select speed for a new thread and reject changes after creation', async () => {
+    const session = await agentConnection.newSession({
+      cwd: '/tmp',
+      mcpServers: [],
+    });
+    const selected = await agentConnection.setSessionConfigOption({
+      sessionId: session.sessionId,
+      configId: 'speed',
+      value: 'fast',
+    });
+    const speed = selected.configOptions.find((option) => option.id === 'speed');
+    expect(speed).toMatchObject({ currentValue: 'fast' });
+    expect(speed?.options?.map((option) => option.value)).toContain('fast');
+    await expect(agentConnection.setSessionConfigOption({
+      sessionId: session.sessionId,
+      configId: 'speed',
+      value: 'warp',
+    })).rejects.toMatchObject({ code: -32602 });
   });
 
   it('should set reasoning effort and reject unknown values', async () => {

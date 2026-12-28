@@ -177,10 +177,12 @@ describe('Binary integration tests', () => {
     expect(configOptions.map((option) => option.id)).toEqual([
       'execution-environment',
       'permission',
+      'speed',
       'amp-model',
       'reasoning-effort',
     ]);
     expect(configOptions.map((option) => option.category)).toEqual([
+      'mode',
       'mode',
       'mode',
       'model',

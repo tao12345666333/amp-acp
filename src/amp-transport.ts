@@ -59,6 +59,8 @@ export type AmpMode = string & {};
  * together with `--model`, and only when it creates the thread.
  */
 export type AmpEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type AmpThreadSpeed = 'standard' | 'fast' | 'plaid' | 'pro';
+export type AmpThreadVisibility = 'private' | 'unlisted' | 'public' | 'workspace' | 'group';
 
 export interface AmpExecutionOptions {
   cwd: string;
@@ -79,6 +81,24 @@ export interface AmpExecutionOptions {
   title?: string;
   /** Seconds to wait for Amp plugins before an execute turn; 0 disables the wait. */
   pluginReadyTimeout?: number;
+  /** Serving speed for a new thread (`--features` / API `speed`); standard omits it. */
+  speed?: AmpThreadSpeed;
+  /** Labels attached to a new thread (`--label` / SDK `labels`). */
+  labels?: string[];
+  /** Visibility of a new thread (`--visibility` / SDK `visibility`). */
+  visibility?: AmpThreadVisibility;
+  /** Space URL or ID for a new thread (`--space` / API `spaceID`). */
+  space?: string;
+  /** Orb size for a new Orb thread (`--orb-size` / API `orbSize`). */
+  orbSize?: string;
+  /** Orb provider for a new Orb thread (`--orb-provider` / API `orbProvider`). */
+  orbProvider?: string;
+  /** Desktop Chrome profile for a new Orb thread (`--profile`). */
+  orbProfile?: string;
+  /** Runner ID for a new thread (`--executor runner:<id>` / SDK `runnerId`). */
+  runnerId?: string;
+  /** Runner working directory (`--runner-dir` / SDK `runnerDir`). */
+  runnerDir?: string;
 }
 
 export const DEFAULT_PLUGIN_READY_TIMEOUT = 10;
@@ -252,7 +272,14 @@ const sdkTransport: AmpTransport = {
     // would pick a project's Amp CLI, including Orbs. The SDK also has no
     // plugin-ready timeout, so use the CLI whenever that wait is enabled.
     const pluginReadyTimeout = request.options.pluginReadyTimeout ?? resolvePluginReadyTimeout();
-    if (request.options.model || request.content || sdkWouldRunProjectAmpCli() || pluginReadyTimeout > 0) {
+    const cliOnlyThreadOption = Boolean(
+      request.options.space
+      || request.options.orbSize
+      || request.options.orbProvider
+      || request.options.orbProfile
+      || (!request.options.continue && request.options.speed && request.options.speed !== 'standard'),
+    );
+    if (request.options.model || request.content || sdkWouldRunProjectAmpCli() || pluginReadyTimeout > 0 || cliOnlyThreadOption) {
       const cli = createCliTransport();
       return (async function* () {
         try {
@@ -274,16 +301,20 @@ export function buildAmpSdkOptions(options: AmpExecutionOptions): AmpOptions {
   return {
     cwd: options.cwd,
     env: options.env,
-    // Explicit models and image turns take the CLI path above, so this SDK
-    // path carries no model, effort, or --execute flags.
+    // Explicit models, image turns, and CLI-only thread options take the CLI
+    // path above, so this SDK path carries no model, effort, or --execute flags.
     mode: options.agentMode,
     ...(options.thinking !== undefined ? { thinking: options.thinking } : {}),
-    executor: options.executor,
+    executor: options.runnerId ? 'runner' : options.executor,
     project: options.project,
     noArchiveAfterExecute: true,
     dangerouslyAllowAll: options.dangerouslyAllowAll,
     mcpConfig: options.mcpConfig,
     continue: options.continue,
+    ...(options.labels?.length ? { labels: options.labels } : {}),
+    ...(options.visibility ? { visibility: options.visibility } : {}),
+    ...(options.runnerId ? { runnerId: options.runnerId } : {}),
+    ...(options.runnerDir ? { runnerDir: options.runnerDir } : {}),
     ...(options.title ? { title: options.title } : {}),
   };
 }
@@ -301,6 +332,8 @@ export function buildAmpCliArgs(options: AmpExecutionOptions): string[] {
   if (options.executor === 'orb') {
     args.push('--orb-execute');
     if (options.project) args.push('--project', options.project);
+  } else if (options.runnerId && !options.continue) {
+    args.push('--executor', `runner:${options.runnerId}`);
   } else {
     // Streaming input keeps one local Amp process alive across turns and lets
     // a later prompt set Amp's top-level `steer` marker.
@@ -316,6 +349,19 @@ export function buildAmpCliArgs(options: AmpExecutionOptions): string[] {
   if (options.dangerouslyAllowAll) args.push('--dangerously-allow-all');
   if (options.mcpConfig) args.push('--mcp-config', JSON.stringify(options.mcpConfig));
   if (options.title) args.push('--title', options.title);
+  if (!options.continue) {
+    if (options.speed && options.speed !== 'standard') args.push('--features', options.speed);
+    if (options.visibility) args.push('--visibility', options.visibility);
+    for (const label of options.labels ?? []) if (label.trim()) args.push('--label', label);
+    if (options.space) args.push('--space', options.space);
+    if (options.executor === 'orb') {
+      if (options.orbSize) args.push('--orb-size', options.orbSize);
+      if (options.orbProvider) args.push('--orb-provider', options.orbProvider);
+      if (options.orbProfile) args.push('--profile', options.orbProfile);
+    } else if (options.runnerId && options.runnerDir) {
+      args.push('--runner-dir', options.runnerDir);
+    }
+  }
   const pluginReadyTimeout = options.pluginReadyTimeout ?? resolvePluginReadyTimeout();
   if (pluginReadyTimeout > 0) args.push('--plugin-ready-timeout', String(pluginReadyTimeout));
 
@@ -638,7 +684,7 @@ export function createCliTransport(
     name: 'cli',
     supportsSteering: preserveCancelledProcess,
     async *execute(request) {
-      if (request.options.executor === 'orb') {
+      if (request.options.executor === 'orb' || (!request.options.continue && request.options.runnerId)) {
         yield* runOneShot(command, commandArgs, request);
         return;
       }

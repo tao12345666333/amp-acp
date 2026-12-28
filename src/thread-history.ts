@@ -139,7 +139,7 @@ export function historyToNotifications(
   state: AcpConversionState = createAcpConversionState(),
 ): SessionNotification[] {
   const notifications: SessionNotification[] = [];
-  for (const message of messages) {
+  for (const [index, message] of messages.entries()) {
     if (message.role !== 'user' && message.role !== 'assistant') continue;
     const nativeId = typeof message.protocolMessageID === 'string' ? message.protocolMessageID.trim() : '';
     const legacyId = typeof message.messageId === 'string'
@@ -147,7 +147,9 @@ export function historyToNotifications(
       : typeof message.messageId === 'number' && Number.isInteger(message.messageId) && message.messageId >= 0
         ? String(message.messageId)
         : '';
-    const id = nativeId || legacyId || undefined;
+    // Legacy messages without an exported id still need an id that is stable
+    // across replays of the same history.
+    const id = nativeId || legacyId || `replay-${index}-${message.role}`;
     const content = toStreamContent(message.content);
     notifications.push(
       ...toAcpNotifications(

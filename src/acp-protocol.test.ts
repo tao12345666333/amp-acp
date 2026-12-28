@@ -557,6 +557,26 @@ describe('toAcpNotifications', () => {
     });
   });
 
+  it('shares a generated messageId across chunks when Amp omits the message id', () => {
+    const result = toAcpNotifications(
+      {
+        type: 'assistant',
+        message: {
+          content: [
+            { type: 'thinking', thinking: 'Analyzing...' },
+            { type: 'text', text: 'Hi' },
+          ],
+        },
+      },
+      'session-1',
+    );
+
+    expect(result).toHaveLength(2);
+    const ids = result.map((notification) => (notification.update as { messageId?: string }).messageId);
+    expect(ids[0]).toEqual(expect.any(String));
+    expect(ids[1]).toBe(ids[0]);
+  });
+
   it('should convert thinking block', () => {
     const result = toAcpNotifications(
       { type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'Analyzing...' }] } },

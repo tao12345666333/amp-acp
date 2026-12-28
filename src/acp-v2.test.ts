@@ -16,6 +16,7 @@ import type { AmpStreamMessage, AmpTransport } from './amp-transport.js';
 import { AmpAcpAgent } from './server.js';
 import type { ExportedThreadMessage } from './thread-history.js';
 import { FileThreadMappingStore } from './thread-mapping-store.js';
+import { toAcpNotifications } from './to-acp.js';
 
 describe('toAcpV2Update', () => {
   test('translates v1 plan into a v2 plan_update', () => {
@@ -76,6 +77,18 @@ describe('toAcpV2Update', () => {
     } as SessionUpdate;
 
     expect(toAcpV2Update(update)).toBe(update);
+  });
+
+  test('keeps a messageId on v2 content chunks generated from Amp stream messages', () => {
+    const [notification] = toAcpNotifications(
+      { type: 'assistant', message: { content: [{ type: 'text', text: 'hello' }] } },
+      'S-session-000001',
+    );
+
+    expect(toAcpV2Update(notification.update)).toMatchObject({
+      sessionUpdate: 'agent_message_chunk',
+      messageId: expect.any(String),
+    });
   });
 });
 

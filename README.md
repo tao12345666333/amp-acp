@@ -348,7 +348,7 @@ AMP_ACP_PROTOCOL=v2 amp-acp
 The v2 adapter keeps the existing session, model, queue, and Amp transport behavior, and translates between the two protocol shapes:
 
 - `initialize` returns `protocolVersion: 2`, `info`, and v2 session capabilities.
-- `session/prompt` returns `messageId` immediately and reports the background turn through `state_update` (`running` then `idle`).
+- `session/prompt` returns `messageId` immediately and reports the background turn through `state_update` (`running` then `idle`). Streamed content chunks carry a `messageId`; when Amp does not provide one, the bridge generates one per message so strict v2 clients accept the chunks.
 - Client config options are exposed as v2 `configId` fields.
 - v1 `plan` updates become v2 `plan_update`; v1 `tool_call` updates become v2 `tool_call_update`.
 - `session/resume` honors `replayFrom`. `{ "type": "start" }` replays the full Amp thread history, like v1 `session/load`. Omitted or `null` resumes without replay. Other cursor types return `-32602`. Every resume sends a `state_update` before the response: `running` if a turn is in progress, else `idle`.

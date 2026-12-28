@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { exportThreadDetails, exportThreadMessages, type ExportedThreadMessage } from './thread-history.js';
+import { exportThreadDetails, exportThreadMessages, historyToNotifications, type ExportedThreadMessage } from './thread-history.js';
 
 const MESSAGE: ExportedThreadMessage = { role: 'user', content: [{ type: 'text', text: 'hi' }] };
 
@@ -55,5 +55,19 @@ describe('exportThreadMessages', () => {
       throw new Error('export failed');
     }, 'T-01234567-89ab-cdef-0123-456789abcdef', '/tmp', 5, 0)).rejects.toThrow('export failed');
     expect(calls).toBe(1);
+  });
+});
+
+describe('historyToNotifications', () => {
+  it('gives legacy messages without exported ids a stable replay messageId', () => {
+    const messages: ExportedThreadMessage[] = [
+      { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'hello' }] },
+    ];
+    const ids = (input: ExportedThreadMessage[]) => historyToNotifications(input, 'S-session-000001')
+      .map((notification) => (notification.update as { messageId?: string }).messageId);
+
+    expect(ids(messages)).toEqual(['replay-0-user', 'replay-1-assistant']);
+    expect(ids(messages)).toEqual(ids(messages));
   });
 });

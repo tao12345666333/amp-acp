@@ -216,6 +216,7 @@ describe('session list, delete, and close', () => {
           ],
           title: 'External thread',
           updatedAt: '2026-12-28T14:00:00.000Z',
+          agentMode: 'moelove/deepseek-v4-flash',
         }),
         replayRetry: { attempts: 1, delayMs: 0 },
         discoverPluginModes: () => [],
@@ -235,7 +236,7 @@ describe('session list, delete, and close', () => {
     }]);
 
     const loaded = await agent.loadSession({ sessionId: externalThread, cwd: '/tmp', mcpServers: [] });
-    expect(loaded.configOptions).toBeDefined();
+    expect(loaded.configOptions?.find((option) => option.id === 'amp-model')?.currentValue).toBe('moelove/deepseek-v4-flash');
     const replayed = updates
       .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
       .map((update) => (update.update as { content: { text?: string } }).content.text);
@@ -246,6 +247,7 @@ describe('session list, delete, and close', () => {
       threadId: externalThread,
       cwd: '/tmp',
       title: 'External thread',
+      model: 'moelove/deepseek-v4-flash',
     });
 
     await agent.prompt({ sessionId: externalThread, prompt: [{ type: 'text', text: 'follow up' }] });

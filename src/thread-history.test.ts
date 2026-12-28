@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   exportThreadDetails,
+  exportThreadHistory,
   exportThreadMessages,
   historyToNotifications,
   listAmpThreadsFromCli,
@@ -117,6 +118,26 @@ describe('listAmpThreadsFromCli', () => {
     const restore = withFakeCli('echo "boom" >&2; exit 2');
     try {
       await expect(listAmpThreadsFromCli('/tmp')).rejects.toThrow('amp threads list exited with code 2: boom');
+    } finally {
+      restore();
+    }
+  });
+
+  it('reads the thread model from exported Amp threads', async () => {
+    const exported = JSON.stringify({
+      messages: [],
+      title: 'Exported',
+      updatedAt: '2026-12-28T12:00:00.000Z',
+      meta: { threadModel: { model: 'moelove/deepseek-v4-flash' } },
+    });
+    const restore = withFakeCli(`cat <<'JSON'\n${exported}\nJSON`);
+    try {
+      expect(await exportThreadHistory('T-11111111-1111-4111-8111-111111111111', '/tmp')).toEqual({
+        messages: [],
+        title: 'Exported',
+        updatedAt: '2026-12-28T12:00:00.000Z',
+        agentMode: 'moelove/deepseek-v4-flash',
+      });
     } finally {
       restore();
     }

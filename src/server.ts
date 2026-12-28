@@ -803,6 +803,16 @@ export class AmpAcpAgent {
         .trim();
       if (exportedTitle) session.title = exportedTitle;
       if (thread.updatedAt) session.updatedAt = thread.updatedAt;
+      if (!session.model && !session.agentMode && thread.agentMode?.trim()) {
+        const selection = thread.agentMode.trim();
+        if (!LEGACY_DIAL_MODES.has(selection.toLowerCase())) {
+          if (selection.includes('/') || session.models.some((model) => model.modelId === selection)) {
+            session.model = selection;
+          } else {
+            session.agentMode = selection;
+          }
+        }
+      }
       for (const notification of historyToNotifications(thread.messages, sessionId, createAcpConversionState())) {
         await send(notification);
       }

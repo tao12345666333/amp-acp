@@ -17,6 +17,8 @@ export interface ExportedThread {
   messages: ExportedThreadMessage[];
   title?: string;
   updatedAt?: string;
+  /** Amp's model id or agent mode key pinned on the thread, when exported. */
+  agentMode?: string;
 }
 
 export type ThreadHistoryExporter = (
@@ -116,6 +118,7 @@ function normalizeExport(value: ExportedThreadMessage[] | ExportedThread): Expor
     messages: Array.isArray(value.messages) ? value.messages : [],
     ...(typeof value.title === 'string' ? { title: value.title } : {}),
     ...(typeof value.updatedAt === 'string' ? { updatedAt: value.updatedAt } : {}),
+    ...(typeof value.agentMode === 'string' ? { agentMode: value.agentMode } : {}),
   };
 }
 
@@ -146,11 +149,21 @@ export const exportThreadHistory: ThreadHistoryExporter = (threadId, cwd) => {
           messages?: ExportedThreadMessage[];
           title?: unknown;
           updatedAt?: unknown;
+          agentMode?: unknown;
+          meta?: { agentMode?: unknown; threadModel?: { model?: unknown } };
         };
+        const agentMode = typeof thread.agentMode === 'string'
+          ? thread.agentMode
+          : typeof thread.meta?.agentMode === 'string'
+            ? thread.meta.agentMode
+            : typeof thread.meta?.threadModel?.model === 'string'
+              ? thread.meta.threadModel.model
+              : undefined;
         resolve({
           messages: Array.isArray(thread.messages) ? thread.messages : [],
           ...(typeof thread.title === 'string' ? { title: thread.title } : {}),
           ...(typeof thread.updatedAt === 'string' ? { updatedAt: thread.updatedAt } : {}),
+          ...(agentMode ? { agentMode } : {}),
         });
       } catch (e) {
         reject(new Error(`failed to parse amp threads export output: ${e}`));

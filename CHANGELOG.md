@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Cancel running turns when the adapter exits, and wait up to 3 seconds for the Amp CLI processes to exit. On `SIGTERM`, amp-acp exited right after it signalled Amp, so a tool Amp was running, such as `sleep 120`, kept running without a parent.
+
 ## 0.14.0 - 2026-12-25
 
 *Merry Christmas! Thank you to everyone who contributed, tested, and reported issues — your help is what brought amp-acp to where it is today.*

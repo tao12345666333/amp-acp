@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -387,6 +387,84 @@ describe('Binary exit cleanup', () => {
         expect(readdirSync(sessionsDir)).toEqual(['S-existing-000000.json']);
       } finally {
         child.kill('SIGKILL');
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(['stdin-close', 'SIGTERM'] as const)(
+    'stops Amp and its tool process before exiting mid-turn on %s',
+    async (stop) => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'amp-acp-exit-turn-'));
+      const toolPidPath = path.join(dir, 'tool.pid');
+      const fakeAmp = path.join(dir, 'amp.mjs');
+      // Like Amp: a tool runs as a child process, and SIGTERM stops it before Amp exits.
+      writeFileSync(fakeAmp, `#!/usr/bin/env node
+import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+let tool;
+process.stdin.once('data', () => {
+  console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'T-01a03c00-e608-7007-8181-5c1cc56757be' }));
+  tool = spawn('sleep', ['60'], { stdio: 'ignore' });
+  writeFileSync(${JSON.stringify(toolPidPath)}, String(tool.pid));
+});
+process.on('SIGTERM', () => setTimeout(() => {
+  if (!tool) process.exit(143);
+  tool.once('exit', () => process.exit(143));
+  tool.kill();
+}, 300));
+`);
+      chmodSync(fakeAmp, 0o755);
+      const env = {
+        ...process.env,
+        AMP_ACP_STATE_DIR: path.join(dir, 'state'),
+        AMP_ACP_DISABLE_PLUGIN_LIST: '1',
+        AMP_ACP_DISABLE_SHOW_AGENT_OPTIONS: '1',
+        AMP_CLI_PATH: fakeAmp,
+        AMP_API_KEY: 'test-key',
+        XDG_CONFIG_HOME: path.join(dir, 'config'),
+      };
+      const child = spawn(BINARY_PATH, [], { stdio: ['pipe', 'pipe', 'ignore'], env });
+      const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+      const lines: JsonRpcMessage[] = [];
+      let pending = '';
+      child.stdout!.on('data', (chunk: Buffer) => {
+        pending += chunk.toString();
+        const parts = pending.split('\n');
+        pending = parts.pop()!;
+        for (const part of parts) if (part.trim()) lines.push(JSON.parse(part));
+      });
+      const send = (id: number, method: string, params: unknown) =>
+        child.stdin!.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+      const waitFor = async (found: () => boolean, what: string) => {
+        const deadline = Date.now() + 5000;
+        while (!found()) {
+          if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      };
+      let toolPid: number | undefined;
+
+      try {
+        send(1, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
+        await waitFor(() => lines.some((line) => line.id === 1), 'initialize');
+        send(2, 'session/new', { cwd: dir, mcpServers: [] });
+        await waitFor(() => lines.some((line) => line.id === 2), 'session/new');
+        const sessionId = lines.find((line) => line.id === 2)!.result!.sessionId as string;
+        send(3, 'session/prompt', { sessionId, prompt: [{ type: 'text', text: 'run a long tool' }] });
+        await waitFor(() => existsSync(toolPidPath), 'the tool process');
+        toolPid = Number(readFileSync(toolPidPath, 'utf8'));
+
+        if (stop === 'stdin-close') child.stdin!.end();
+        else child.kill('SIGTERM');
+        await exited;
+
+        expect(() => process.kill(toolPid!, 0)).toThrow();
+      } finally {
+        child.kill('SIGKILL');
+        if (toolPid) {
+          try { process.kill(toolPid); } catch {}
+        }
         rmSync(dir, { recursive: true, force: true });
       }
     },

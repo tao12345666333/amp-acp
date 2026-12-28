@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AmpExecutionOptions, AmpStreamMessage, AmpTransport } from './amp-transport.js';
 import { AmpAcpAgent } from './server.js';
-import { FileThreadMappingStore, type ThreadMappingStore } from './thread-mapping-store.js';
+import { FileThreadMappingStore, type AmpThreadMapping, type ThreadMappingStore } from './thread-mapping-store.js';
 import type { AmpThreadLister } from './thread-history.js';
 
 const threadId = 'T-01234567-89ab-cdef-0123-456789abcdef';
@@ -254,6 +254,109 @@ describe('session list, delete, and close', () => {
     expect(continued[0]?.continue).toBe(externalThread);
     expect(await agent.extMethod('amp-acp/session/native-metadata', { sessionId: externalThread }))
       .toMatchObject({ ampThreadId: externalThread });
+  });
+
+  it('reports session status without loading or changing the session', async () => {
+    const updates: SessionNotification[] = [];
+    const agent = new AmpAcpAgent(
+      { sessionUpdate: async (notification) => { updates.push(notification); }, notify: async () => {} },
+      fastTransport(),
+      {
+        exportThread: async () => [],
+        replayRetry: { attempts: 1, delayMs: 0 },
+        discoverPluginModes: () => [],
+        discoverModels: () => [],
+      },
+    );
+    await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });
+    const session = await agent.newSession({ cwd: '/tmp', mcpServers: [] });
+    expect(await agent.sessionStatus({ sessionId: session.sessionId })).toEqual({ status: 'open' });
+
+    await agent.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text: 'used' }] });
+    await agent.closeSession({ sessionId: session.sessionId });
+    expect(agent.sessions.has(session.sessionId)).toBe(false);
+    updates.length = 0;
+
+    expect(await agent.sessionStatus({ sessionId: session.sessionId })).toEqual({ status: 'saved' });
+    expect(agent.sessions.has(session.sessionId)).toBe(false);
+    expect(updates).toEqual([]);
+    expect((await agent.listSessions({})).sessions.map((entry) => entry.sessionId)).toContain(session.sessionId);
+
+    await expect(agent.sessionStatus({ sessionId: 'S-unknown-000000' })).rejects.toMatchObject({
+      code: -32002,
+      data: { sessionId: 'S-unknown-000000' },
+    });
+    await expect(agent.sessionStatus({ sessionId: 'not-a-session' })).rejects.toMatchObject({
+      code: -32002,
+      data: { sessionId: 'not-a-session' },
+    });
+  });
+
+  it('returns session options without creating or loading a session', async () => {
+    const updates: SessionNotification[] = [];
+    const saved: AmpThreadMapping[] = [];
+    const persisted: AmpThreadMapping = {
+      sessionId: 'S-msaved-abcdef',
+      threadId,
+      cwd: '/repo',
+      model: 'moelove/deepseek-v4-flash',
+      effort: 'high',
+      speed: 'fast',
+      executor: 'orb',
+      mode: 'bypass',
+      title: 'Saved',
+    };
+    const agent = new AmpAcpAgent(
+      { sessionUpdate: async (notification) => { updates.push(notification); }, notify: async () => {} },
+      fastTransport(),
+      {
+        threadStore: {
+          load: async (sessionId) => sessionId === persisted.sessionId ? persisted : null,
+          save: async (mapping) => { saved.push(mapping); },
+          list: async () => [persisted],
+        },
+        exportThread: async () => [],
+        replayRetry: { attempts: 1, delayMs: 0 },
+        discoverPluginModes: () => [],
+        discoverModels: () => [{ modelId: 'moelove/deepseek-v4-flash', name: 'MoeLove DeepSeek V4 Flash', efforts: ['high'] }],
+      },
+    );
+    await agent.initialize({ protocolVersion: 1, clientCapabilities: {} });
+
+    const fresh = await agent.sessionOptions({ cwd: '/tmp' });
+    expect(agent.sessions.size).toBe(0);
+    expect(updates).toEqual([]);
+    expect(saved).toEqual([]);
+    expect(fresh.configOptions?.find((option) => option.id === 'execution-environment')?.currentValue).toBe('local');
+    expect(fresh.configOptions?.find((option) => option.id === 'permission')?.currentValue).toBe('default');
+    expect(fresh.configOptions?.find((option) => option.id === 'amp-model')?.currentValue).toBe('default');
+    expect(fresh.configOptions?.find((option) => option.id === 'amp-model')?.options.map((option) => option.value))
+      .toContain('moelove/deepseek-v4-flash');
+    expect(fresh.configOptions?.find((option) => option.id === 'reasoning-effort')?.currentValue).toBe('auto');
+    expect(fresh.configOptions?.find((option) => option.id === 'speed')?.currentValue).toBe('standard');
+
+    const savedOptions = await agent.sessionOptions({ cwd: '/repo', sessionId: persisted.sessionId });
+    expect(agent.sessions.has(persisted.sessionId)).toBe(false);
+    expect(updates).toEqual([]);
+    expect(saved).toEqual([]);
+    expect(savedOptions.configOptions?.find((option) => option.id === 'amp-model')?.currentValue).toBe('moelove/deepseek-v4-flash');
+    expect(savedOptions.configOptions?.find((option) => option.id === 'reasoning-effort')?.currentValue).toBe('high');
+    expect(savedOptions.configOptions?.find((option) => option.id === 'speed')?.currentValue).toBe('fast');
+    expect(savedOptions.configOptions?.find((option) => option.id === 'execution-environment')?.currentValue).toBe('orb');
+    expect(savedOptions.configOptions?.find((option) => option.id === 'permission')?.currentValue).toBe('bypass');
+
+    await expect(agent.sessionOptions({ cwd: '/repo', sessionId: 'S-unknown-000000' })).rejects.toMatchObject({
+      code: -32002,
+      data: { sessionId: 'S-unknown-000000' },
+    });
+
+    process.env.AMP_ACP_DEFAULT_EXECUTOR = 'orb';
+    try {
+      const orb = await agent.sessionOptions({ cwd: '/tmp' });
+      expect(orb.configOptions?.find((option) => option.id === 'execution-environment')?.currentValue).toBe('orb');
+    } finally {
+      delete process.env.AMP_ACP_DEFAULT_EXECUTOR;
+    }
   });
 
   it('deletes mappings idempotently and keeps load and resume unavailable afterwards', async () => {

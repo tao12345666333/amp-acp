@@ -32,6 +32,10 @@ import {
   type UnarchiveSessionResponse,
   type SetSessionTitleRequest,
   type SetSessionTitleResponse,
+  type SessionOptionsRequest,
+  type SessionOptionsResponse,
+  type SessionStatusRequest,
+  type SessionStatusResponse,
   type SessionInfo,
   type SessionNotification,
   type AvailableCommand,
@@ -654,7 +658,16 @@ export class AmpAcpAgent {
         loadSession: true,
         promptCapabilities: { image: true, embeddedContext: true },
         mcpCapabilities: { http: true, sse: true },
-        sessionCapabilities: { list: {}, delete: {}, close: {}, resume: {}, archive: {}, title: {} },
+        sessionCapabilities: {
+          list: {},
+          delete: {},
+          close: {},
+          resume: {},
+          archive: {},
+          title: {},
+          status: {},
+          options: {},
+        },
         _meta: {
           [THREAD_LIFECYCLE_CAPABILITY]: {
             version: 1,
@@ -700,24 +713,7 @@ export class AmpAcpAgent {
     const mcpConfig = convertAcpMcpServersToAmpConfig(params.mcpServers);
     const cwd = params.cwd || process.cwd();
 
-    const session: SessionState = {
-      threadId: null,
-      active: null,
-      queue: [],
-      steerNextPrompt: false,
-      processStarted: false,
-      mode: 'default',
-      models: this.discoverModels(cwd),
-      agentModes: this.discoverPluginModes(cwd).map(agentModeToModel),
-      effort: 'auto',
-      speed: 'standard',
-      executor: process.env.AMP_ACP_DEFAULT_EXECUTOR === 'orb' ? 'orb' : 'local',
-      mcpConfig,
-      cwd,
-      mcpStatuses: new Map(),
-      updatedAt: new Date().toISOString(),
-      acpState: createAcpConversionState(),
-    };
+    const session = this.createSessionState(cwd, mcpConfig);
     this.sessions.set(sessionId, session);
     this.unusedSessions.add(sessionId);
     await this.persistSessionQuiet(sessionId, session);
@@ -742,6 +738,27 @@ export class AmpAcpAgent {
     });
 
     return result;
+  }
+
+  private createSessionState(cwd: string, mcpConfig: AmpMcpConfig): SessionState {
+    return {
+      threadId: null,
+      active: null,
+      queue: [],
+      steerNextPrompt: false,
+      processStarted: false,
+      mode: 'default',
+      models: this.discoverModels(cwd),
+      agentModes: this.discoverPluginModes(cwd).map(agentModeToModel),
+      effort: 'auto',
+      speed: 'standard',
+      executor: process.env.AMP_ACP_DEFAULT_EXECUTOR === 'orb' ? 'orb' : 'local',
+      mcpConfig,
+      cwd,
+      mcpStatuses: new Map(),
+      updatedAt: new Date().toISOString(),
+      acpState: createAcpConversionState(),
+    };
   }
 
   async loadSession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
@@ -1244,6 +1261,35 @@ export class AmpAcpAgent {
     const mapping = await this.findMapping(sessionId);
     if (!mapping) throw RequestError.sessionNotFound(sessionId);
     return mapping;
+  }
+
+  /** Side-effect-free lookup for status and options. */
+  private async existingMapping(sessionId: string): Promise<AmpThreadMapping | null> {
+    if (!isAcpSessionId(sessionId) && !isAmpThreadId(sessionId)) return null;
+    return this.findMapping(sessionId);
+  }
+
+  async sessionStatus(params: SessionStatusRequest): Promise<SessionStatusResponse> {
+    if (this.sessions.has(params.sessionId)) return { status: 'open' };
+    const mapping = await this.existingMapping(params.sessionId);
+    if (!mapping) throw RequestError.sessionNotFound(params.sessionId);
+    return { status: 'saved' };
+  }
+
+  async sessionOptions(params: SessionOptionsRequest): Promise<SessionOptionsResponse> {
+    const cwd = params.cwd || process.cwd();
+    if (params.sessionId) {
+      const live = this.sessions.get(params.sessionId);
+      if (live) return { configOptions: buildSessionConfigOptions(live) };
+      const mapping = await this.existingMapping(params.sessionId);
+      if (!mapping) throw RequestError.sessionNotFound(params.sessionId);
+      const transient = this.sessionFromMapping(
+        mapping,
+        { sessionId: params.sessionId, cwd, mcpServers: [] } as LoadSessionRequest,
+      );
+      return { configOptions: buildSessionConfigOptions(transient) };
+    }
+    return { configOptions: buildSessionConfigOptions(this.createSessionState(cwd, {})) };
   }
 
   /** Stored mapping, or a synthetic one when an Amp thread ID is loaded directly. */

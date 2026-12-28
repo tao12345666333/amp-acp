@@ -1264,18 +1264,21 @@ export class AmpAcpAgent {
   }
 
   close(): void {
-    this.transport.closeAll?.();
+    void this.transport.closeAll?.();
   }
 
-  /** Bounded so a slow or hung disk cannot block process exit. */
-  shutdown(timeoutMs = 1000): Promise<void> {
-    this.close();
+  /** Bounded so a slow or hung disk or Amp process cannot block process exit. */
+  shutdown(timeoutMs = 3000): Promise<void> {
     this.shutdownPromise ??= new Promise<void>((resolve) => {
+      for (const session of this.sessions.values()) this.cancelSessionTurns(session);
       const timer = setTimeout(() => {
-        console.error('[acp] timed out dropping unused sessions');
+        console.error('[acp] timed out stopping Amp processes and dropping unused sessions');
         resolve();
       }, timeoutMs);
-      void Promise.all([...this.unusedSessions].map((id) => this.dropIfUnused(id))).then(() => {
+      void Promise.all([
+        this.transport.closeAll?.(),
+        ...[...this.unusedSessions].map((id) => this.dropIfUnused(id)),
+      ]).then(() => {
         clearTimeout(timer);
         resolve();
       });

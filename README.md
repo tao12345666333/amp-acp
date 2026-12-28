@@ -225,6 +225,7 @@ amp-acp advertises `sessionCapabilities.list`, `delete`, `close`, and `resume`.
 
 - `session/list` returns persisted sessions filtered by `cwd` when supplied, newest `updatedAt` first. A session appears as soon as it is created, before its first prompt starts an Amp thread. Results are paginated with an opaque `nextCursor`.
 - A session created by `session/new` that never receives a prompt is dropped on `session/close` or when the adapter exits (stdin closed, `SIGINT`, or `SIGTERM`). A client that fails before its first prompt leaves no empty session behind. `session/set_config_option` alone does not count as use. Sessions loaded or resumed from an earlier process are never dropped, and neither is a session another adapter process has used since. A killed process (`SIGKILL`) cannot clean up.
+- When the adapter exits (stdin closed, `SIGINT`, or `SIGTERM`), it cancels running turns and waits up to 3 seconds for the Amp CLI processes to exit, so Amp can stop the tools it started.
 - `session/close` cancels the active turn and any queued prompts, then releases the in-memory session. The persisted mapping stays, so `session/load` can reopen it later, unless the session never received a prompt.
 - `session/delete` does the same cancellation and removes the local mapping. It does **not** delete or archive the underlying Amp thread; the thread remains available through the Amp CLI. Delete and close are idempotent, including for unknown session IDs.
 

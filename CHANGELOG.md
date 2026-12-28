@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- Cancel running turns when the adapter exits, and wait up to 3 seconds for the Amp CLI processes to exit. On `SIGTERM`, amp-acp exited right after it signalled Amp, so a tool Amp was running, such as `sleep 120`, kept running without a parent.
 - ACP v2 bridge: a failed turn ends with `stopReason: "error"` and an `error` object instead of `refusal`, without a separate error notice. The model-rejection hint is now in that error.
 - ACP v2 bridge: `session/close` and `session/delete` send the cancelled turns' final updates before they respond.
 - ACP v2 bridge: `session/resume` rejects unsupported `replayFrom` cursors with `-32602`, and always sends a `running` or `idle` `state_update` before responding.

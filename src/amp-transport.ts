@@ -119,7 +119,8 @@ export interface AmpTransport {
   readonly supportsSteering?: boolean;
   execute(request: AmpExecutionRequest): AsyncIterable<AmpStreamMessage>;
   closeSession?(sessionId: string): void;
-  closeAll?(): void;
+  /** Stops every Amp process; resolves once they have exited. */
+  closeAll?(): void | Promise<void>;
 }
 
 export interface AmpThreadLifecycleOptions {
@@ -209,7 +210,7 @@ const sdkTransport: AmpTransport = {
         try {
           yield* cli.execute(request);
         } finally {
-          cli.closeAll?.();
+          void cli.closeAll?.();
         }
       })();
     }
@@ -485,6 +486,8 @@ export function createCliTransport(
   preserveCancelledProcess = process.env.AMP_ACP_CANCEL_MODE === 'steer',
 ): AmpTransport {
   const sessions = new Map<string, CliSession>();
+  /** Exit of every Amp process still running, including ones already being stopped. */
+  const running = new Set<Promise<void>>();
 
   const terminateSession = (sessionId: string): Promise<void> => {
     const session = sessions.get(sessionId);
@@ -506,6 +509,9 @@ export function createCliTransport(
       env: { ...process.env, ...options.env },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
+    const exited = new Promise<void>((resolve) => child.once('close', () => resolve()));
+    running.add(exited);
+    void exited.then(() => running.delete(exited));
     const session: CliSession = {
       child,
       queue: new MessageQueue(),
@@ -625,8 +631,10 @@ export function createCliTransport(
       }
     },
     closeSession,
-    closeAll() {
+    async closeAll() {
       for (const sessionId of [...sessions.keys()]) closeSession(sessionId);
+      // Amp stops its tool processes on SIGTERM; exiting before it is done leaves them running.
+      await Promise.all(running);
     },
   };
 

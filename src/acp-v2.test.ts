@@ -112,6 +112,7 @@ describe('AcpV2Adapter', () => {
   let store: FileThreadMappingStore;
   let behavior: TurnBehavior;
   let closedProcesses: string[];
+  let archivedThreads: string[];
   let updates: v2.SessionNotification[];
   let agent: ReturnType<typeof connect>;
 
@@ -152,6 +153,9 @@ describe('AcpV2Adapter', () => {
       replayRetry: { attempts: 1, delayMs: 0 },
       discoverPluginModes: () => [],
       discoverModels: () => [],
+      setThreadArchived: async (threadId) => {
+        archivedThreads.push(threadId);
+      },
     })).connect(ndJsonStream(agentToClient.writable, clientToAgent.readable));
     return connection.agent;
   }
@@ -193,6 +197,7 @@ describe('AcpV2Adapter', () => {
     store = new FileThreadMappingStore(stateDir);
     behavior = 'complete';
     closedProcesses = [];
+    archivedThreads = [];
     updates = [];
     agent = connect();
     await agent.request(AGENT_METHODS.initialize, {
@@ -291,6 +296,17 @@ describe('AcpV2Adapter', () => {
 
     expect(stateUpdates(sessionId).at(-1)).toMatchObject({ state: 'idle', stopReason: 'cancelled' });
     expect(closedProcesses).toEqual([sessionId]);
+  });
+
+  test('archive cancels the turn and sends its idle update first', async () => {
+    const sessionId = await newSession();
+    await startBlockedTurn(sessionId);
+
+    await agent.request(AGENT_METHODS.session_archive, { sessionId });
+
+    expect(stateUpdates(sessionId).at(-1)).toMatchObject({ state: 'idle', stopReason: 'cancelled' });
+    expect(closedProcesses).toEqual([sessionId]);
+    expect(archivedThreads).toEqual([THREAD_ID]);
   });
 
   test.each([

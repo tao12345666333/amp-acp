@@ -12,6 +12,7 @@ import {
   isAmpThreadId,
   isCompiledBinary,
   renameAmpThread,
+  resolvePluginReadyTimeout,
   setAmpThreadArchived,
   type AmpExecutionOptions,
   type AmpPromptContent,
@@ -291,7 +292,37 @@ process.exit(3);
       '--stream-json',
       '--stream-json-input',
       '--no-archive-after-execute',
+      '--plugin-ready-timeout',
+      '10',
     ]);
+  });
+
+  it('passes a configured plugin-ready timeout and omits it when disabled', () => {
+    expect(buildAmpCliArgs({ ...baseOptions, pluginReadyTimeout: 25 })).toEqual([
+      '--execute',
+      '--stream-json',
+      '--stream-json-input',
+      '--no-archive-after-execute',
+      '--plugin-ready-timeout',
+      '25',
+    ]);
+    expect(buildAmpCliArgs({ ...baseOptions, pluginReadyTimeout: 0 })).toEqual([
+      '--execute',
+      '--stream-json',
+      '--stream-json-input',
+      '--no-archive-after-execute',
+    ]);
+  });
+
+  it('resolves AMP_ACP_PLUGIN_READY_TIMEOUT safely', () => {
+    expect(resolvePluginReadyTimeout(undefined)).toBe(10);
+    expect(resolvePluginReadyTimeout('')).toBe(10);
+    expect(resolvePluginReadyTimeout('0')).toBe(0);
+    expect(resolvePluginReadyTimeout('25')).toBe(25);
+    expect(resolvePluginReadyTimeout('300')).toBe(300);
+    expect(resolvePluginReadyTimeout('999')).toBe(300);
+    expect(resolvePluginReadyTimeout('-1')).toBe(10);
+    expect(resolvePluginReadyTimeout('nope')).toBe(10);
   });
 
   it('passes a new thread title through --title to the CLI and SDK', () => {
@@ -302,6 +333,8 @@ process.exit(3);
       '--no-archive-after-execute',
       '--title',
       'Fix the login bug',
+      '--plugin-ready-timeout',
+      '10',
     ]);
     expect(buildAmpSdkOptions({ ...baseOptions, title: 'Fix the login bug' })).toMatchObject({
       title: 'Fix the login bug',
@@ -320,6 +353,8 @@ process.exit(3);
       '--no-archive-after-execute',
       '--model',
       'anthropic/claude-opus-5-5',
+      '--plugin-ready-timeout',
+      '10',
     ]);
   });
 
@@ -331,6 +366,8 @@ process.exit(3);
       '--no-archive-after-execute',
       '--mode',
       'acp-flash',
+      '--plugin-ready-timeout',
+      '10',
     ]);
     expect(buildAmpSdkOptions({ ...baseOptions, agentMode: 'acp-flash' })).toMatchObject({
       mode: 'acp-flash',
@@ -353,6 +390,8 @@ process.exit(3);
       'anthropic/claude-opus-5-5',
       '--effort',
       'high',
+      '--plugin-ready-timeout',
+      '10',
     ]);
     expect(buildAmpSdkOptions({
       ...baseOptions,
@@ -434,6 +473,43 @@ if (args.includes('--orb-execute')) {
         executor === 'orb' ? '--orb-execute' : '--stream-json-input',
         // The thread already pins its model; Amp rejects --model on continue.
         '--no-archive-after-execute',
+        '--plugin-ready-timeout', '10',
+      ]);
+    } finally {
+      if (originalCliPath === undefined) delete process.env.AMP_CLI_PATH;
+      else process.env.AMP_CLI_PATH = originalCliPath;
+    }
+  });
+
+  it('routes SDK turns through the CLI when the plugin-ready wait is enabled', async () => {
+    const sdkFixture = path.join(fixtureDir, 'sdk-plugin-timeout.mjs');
+    await writeFile(sdkFixture, `#!${process.execPath}
+const args = process.argv.slice(2);
+const reply = (prompt) => {
+  console.log(JSON.stringify({ type: 'user', message: { content: [{ type: 'text', text: prompt }] } }));
+  console.log(JSON.stringify({ type: 'assistant', message: {
+    content: [{ type: 'text', text: JSON.stringify({ args, prompt }) }], stop_reason: 'end_turn'
+  } }));
+};
+const { createInterface } = await import('node:readline');
+createInterface({ input: process.stdin }).on('line', line => reply(JSON.parse(line).message.content[0].text));
+`, { mode: 0o700 });
+    const originalCliPath = process.env.AMP_CLI_PATH;
+    process.env.AMP_CLI_PATH = sdkFixture;
+    try {
+      const messages = await collect(createAmpTransport('sdk').execute({
+        sessionId: 'sdk-plugin-timeout',
+        prompt: 'wait for plugins',
+        options: { cwd: fixtureDir, pluginReadyTimeout: 5 },
+        signal: new AbortController().signal,
+      }));
+      const response = messages.at(-1)?.message?.content as { type: string; text: string }[];
+      const result = JSON.parse(response[0]!.text);
+      expect(result.prompt).toBe('wait for plugins');
+      expect(result.args).toEqual([
+        '--execute', '--stream-json', '--stream-json-input',
+        '--no-archive-after-execute',
+        '--plugin-ready-timeout', '5',
       ]);
     } finally {
       if (originalCliPath === undefined) delete process.env.AMP_CLI_PATH;
@@ -458,6 +534,8 @@ if (args.includes('--orb-execute')) {
       '--dangerously-allow-all',
       '--mcp-config',
       '{"exa":{"url":"https://mcp.exa.ai/mcp"}}',
+      '--plugin-ready-timeout',
+      '10',
     ]);
   });
 

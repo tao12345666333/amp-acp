@@ -40,6 +40,7 @@ import {
   createAmpTransport,
   isAmpThreadId,
   renameAmpThread,
+  resolvePluginReadyTimeout,
   setAmpThreadArchived,
   type AmpEffort,
   type AmpExecutionOptions,
@@ -99,11 +100,24 @@ function decodeSessionCursor(cursor: string): number | null {
   }
 }
 
+const CLIENT_WRAPPER_BLOCK = /<([A-Za-z][A-Za-z0-9_-]*)\b[^>]*>[\s\S]*?<\/\1\s*>/g;
+const IGNORED_TITLE_TAGS = /(?:instructions|context)$|^(?:runtime_info|pull_request_linking|environment_details|system-reminder)$/i;
+
+/** Remove client instruction and metadata wrappers, keeping the user's request text. */
+function stripClientWrappers(text: string): string {
+  return text
+    .replace(CLIENT_WRAPPER_BLOCK, (block, tag: string) => IGNORED_TITLE_TAGS.test(tag) ? '' : block)
+    .replace(/<\/?(?:user_request|user_message|message)\b[^>]*>/gi, ' ')
+    .replace(/^\s*\[T3 Code:[^\]]*\]\s*/i, '');
+}
+
 /** Derive a stable title from the first user turn without calling a model. */
 function titleFromPrompt(prompt: PromptRequest['prompt']): string {
-  const text = prompt
-    .flatMap((chunk) => chunk.type === 'text' ? [chunk.text] : [])
-    .join(' ')
+  const text = stripClientWrappers(
+    prompt
+      .flatMap((chunk) => chunk.type === 'text' ? [chunk.text] : [])
+      .join('\n'),
+  )
     .replace(/\s+/g, ' ')
     .trim();
   return text ? text.slice(0, MAX_SESSION_TITLE_LENGTH).trim() : FALLBACK_SESSION_TITLE;
@@ -1240,6 +1254,7 @@ export class AmpAcpAgent {
       ...(effort ? { effort } : {}),
       thinking: process.env.AMP_ACP_DISABLE_THINKING !== '1',
       executor: s.executor,
+      pluginReadyTimeout: resolvePluginReadyTimeout(),
     };
 
     if (s.executor === 'orb') {
@@ -1263,7 +1278,7 @@ export class AmpAcpAgent {
       if (s.model || effort) {
         console.error('[acp] the continued thread keeps the model and effort Amp pinned for it; ignoring the selected model/effort on this first turn');
       }
-    } else if (s.titlePending && s.title) {
+    } else if (s.title) {
       options.title = s.title;
     }
 

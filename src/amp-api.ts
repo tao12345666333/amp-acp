@@ -38,6 +38,15 @@ export interface ApiThread {
   agentState?: { state: string; updatedAt: string };
 }
 
+export interface ApiProject {
+  id: string;
+  namespace?: string;
+  name?: string;
+  archived?: boolean;
+  owner?: { type?: string };
+  repository?: { url?: string };
+}
+
 type ApiMessage = ExportedThreadMessage & { messageID?: string; createdAt?: string };
 
 export interface ApiAttachment {
@@ -194,11 +203,12 @@ export class AmpApi {
     data: Uint8Array,
     filename: string,
     mediaType: string,
-    signal?: AbortSignal,
+    options: { personal?: boolean; signal?: AbortSignal } = {},
   ): Promise<ApiAttachment> {
+    const { personal = false, signal } = options;
     const jobID = randomUUID();
     const sizeBytes = data.byteLength;
-    const base = { jobID, filename, mediaType, sizeBytes };
+    const base = { jobID, filename, mediaType, sizeBytes, ...(personal ? { personal: true } : {}) };
     const prepared = await this.request<{ uploadURL?: string; url?: string }>(
       '/attachments/resumable',
       { action: 'prepare', ...base },
@@ -318,10 +328,37 @@ export class AmpApi {
     return this.request<ApiThread>(`/threads/${threadId}/metadata`, undefined, signal);
   }
 
+  private async userProjects(): Promise<ApiProject[]> {
+    const { projects } = await this.request<{ projects?: ApiProject[] }>('/user/projects');
+    return projects ?? [];
+  }
+
   async projectForRepository(url: string): Promise<string | undefined> {
-    const { projects } = await this.request<{ projects: { id: string; archived?: boolean; repository?: { url?: string } }[] }>('/user/projects');
+    return (await this.projectDetailsForRepository(url))?.id;
+  }
+
+  /** Project id plus whether the project belongs to the user rather than a workspace. */
+  async projectDetailsForRepository(url: string): Promise<{ id: string; personal: boolean } | undefined> {
     const key = repositoryKey(url);
-    return projects.find((project) => !project.archived && project.repository?.url && repositoryKey(project.repository.url) === key)?.id;
+    const project = (await this.userProjects()).find((item) => (
+      !item.archived && item.repository?.url && repositoryKey(item.repository.url) === key
+    ));
+    return project ? { id: project.id, personal: project.owner?.type === 'user' } : undefined;
+  }
+
+  async isPersonalProjectReference(reference: string): Promise<boolean | undefined> {
+    const normalized = reference.trim().toLowerCase();
+    const project = (await this.userProjects()).find((item) => (
+      item.id === reference
+      || (item.namespace && item.name && `${item.namespace}/${item.name}`.toLowerCase() === normalized)
+    ));
+    return project ? project.owner?.type === 'user' : undefined;
+  }
+
+  async isPersonalProject(projectId: string | undefined): Promise<boolean | undefined> {
+    if (!projectId) return undefined;
+    const project = (await this.userProjects()).find((item) => item.id === projectId);
+    return project ? project.owner?.type === 'user' : undefined;
   }
 
   async messages(threadId: string, signal?: AbortSignal): Promise<ExportedThreadMessage[]> {
@@ -478,7 +515,12 @@ function apiSpaceID(space: string): string {
   return space.match(/T-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0] ?? space;
 }
 
-async function uploadImages(api: AmpApi, content: AmpPromptContent[] | undefined, signal?: AbortSignal): Promise<ApiAttachment[]> {
+async function uploadImages(
+  api: AmpApi,
+  content: AmpPromptContent[] | undefined,
+  personal: boolean | undefined,
+  signal?: AbortSignal,
+): Promise<ApiAttachment[]> {
   const attachments: ApiAttachment[] = [];
   let imageIndex = 0;
   for (const block of content ?? []) {
@@ -489,10 +531,36 @@ async function uploadImages(api: AmpApi, content: AmpPromptContent[] | undefined
       Buffer.from(block.source.data, 'base64'),
       filename,
       block.source.media_type,
-      signal,
+      { ...(personal ? { personal: true } : {}), ...(signal ? { signal } : {}) },
     ));
   }
   return attachments;
+}
+
+function hasImages(content: AmpPromptContent[] | undefined): boolean {
+  return content?.some((block) => block.type === 'image') ?? false;
+}
+
+function isInvalidAttachmentError(error: unknown): boolean {
+  return error instanceof AmpApiError && error.status === 400 && /attachment/i.test(error.message);
+}
+
+/** Uploads images for the thread scope the API expects, switching scope if the first attempt is rejected. */
+async function withAttachmentUpload<T>(
+  api: AmpApi,
+  content: AmpPromptContent[] | undefined,
+  personal: boolean | undefined,
+  signal: AbortSignal | undefined,
+  send: (attachments: ApiAttachment[]) => Promise<T>,
+): Promise<T> {
+  let attachments = await uploadImages(api, content, personal, signal);
+  try {
+    return await send(attachments);
+  } catch (error) {
+    if (attachments.length === 0 || !isInvalidAttachmentError(error)) throw error;
+    attachments = await uploadImages(api, content, !personal, signal);
+    return send(attachments);
+  }
 }
 
 function messageWithAttachments(prompt: string, attachments: ApiAttachment[]): string {
@@ -562,39 +630,58 @@ export function createApiTransport(api: AmpApi, intervalMs = 2_000): AmpTranspor
       try {
         signal.throwIfAborted();
         if (typeof options.continue === 'string') {
-          threadId = options.continue;
-          threads.set(sessionId, threadId);
-          const attachments = await uploadImages(api, content, signal);
-          sentId = (await api.postMessage(
-            threadId,
-            messageWithAttachments(prompt, attachments),
-            {
-              ...(steer ? { steer: true } : {}),
-              ...(attachments.length ? { attachments } : {}),
-            },
-            signal,
-          )).messageID;
+          const activeThreadId = options.continue;
+          threadId = activeThreadId;
+          threads.set(sessionId, activeThreadId);
+          const personal = hasImages(content)
+            ? await api.isPersonalProject((await api.thread(activeThreadId, signal)).projectID)
+            : undefined;
+          sentId = await withAttachmentUpload(api, content, personal, signal, async (attachments) => (
+            await api.postMessage(
+              activeThreadId,
+              messageWithAttachments(prompt, attachments),
+              {
+                ...(steer ? { steer: true } : {}),
+                ...(attachments.length ? { attachments } : {}),
+              },
+              signal,
+            )
+          ).messageID);
         } else {
           const speed = options.speed ? apiSpeed(options.speed) : undefined;
           const remote = options.project ? undefined : await gitRemote(options.cwd);
-          const project = options.project ?? (remote ? await api.projectForRepository(remote) : undefined);
           const model = options.model ?? options.agentMode;
-          const attachments = await uploadImages(api, content, signal);
-          threadId = (await api.createThread({
-            message: messageWithAttachments(prompt, attachments),
-            ...(project ? { project } : {}),
-            ...(model ? { model } : {}),
-            ...(options.effort ? { reasoningEffort: options.effort } : {}),
-            ...(speed ? { speed } : {}),
-            ...(options.title ? { title: options.title } : {}),
-            ...(options.labels?.length ? { labels: options.labels } : {}),
-            ...(options.visibility ? { visibility: apiVisibility(options.visibility) } : {}),
-            ...(options.orbSize ? { orbSize: options.orbSize } : {}),
-            ...(options.orbProvider ? { orbProvider: options.orbProvider } : {}),
-            ...(options.orbSandbox ? { orbSandbox: options.orbSandbox } : {}),
-            ...(options.space ? { spaceID: apiSpaceID(options.space) } : {}),
-            ...(attachments.length ? { attachments } : {}),
-          }, signal)).thread.id;
+          let project: string | undefined;
+          let personal: boolean | undefined;
+          if (options.project) {
+            project = options.project;
+            if (hasImages(content)) personal = await api.isPersonalProjectReference(options.project);
+          } else if (remote) {
+            if (hasImages(content)) {
+              const details = await api.projectDetailsForRepository(remote);
+              project = details?.id;
+              personal = details?.personal;
+            } else {
+              project = await api.projectForRepository(remote);
+            }
+          }
+          threadId = await withAttachmentUpload(api, content, personal, signal, async (attachments) => (
+            await api.createThread({
+              message: messageWithAttachments(prompt, attachments),
+              ...(project ? { project } : {}),
+              ...(model ? { model } : {}),
+              ...(options.effort ? { reasoningEffort: options.effort } : {}),
+              ...(speed ? { speed } : {}),
+              ...(options.title ? { title: options.title } : {}),
+              ...(options.labels?.length ? { labels: options.labels } : {}),
+              ...(options.visibility ? { visibility: apiVisibility(options.visibility) } : {}),
+              ...(options.orbSize ? { orbSize: options.orbSize } : {}),
+              ...(options.orbProvider ? { orbProvider: options.orbProvider } : {}),
+              ...(options.orbSandbox ? { orbSandbox: options.orbSandbox } : {}),
+              ...(options.space ? { spaceID: apiSpaceID(options.space) } : {}),
+              ...(attachments.length ? { attachments } : {}),
+            }, signal)
+          ).thread.id);
           threads.set(sessionId, threadId);
         }
         yield { type: 'system', subtype: 'init', session_id: threadId };
@@ -679,10 +766,14 @@ export function createApiTransport(api: AmpApi, intervalMs = 2_000): AmpTranspor
     async steer({ sessionId, prompt, content }: AmpSteerRequest): Promise<void> {
       const threadId = threads.get(sessionId);
       if (!threadId) throw new Error('No active Amp API turn to steer');
-      const attachments = await uploadImages(api, content);
-      await api.postMessage(threadId, messageWithAttachments(prompt, attachments), {
-        steer: true,
-        ...(attachments.length ? { attachments } : {}),
+      const personal = hasImages(content)
+        ? await api.isPersonalProject((await api.thread(threadId)).projectID)
+        : undefined;
+      await withAttachmentUpload(api, content, personal, undefined, async (attachments) => {
+        await api.postMessage(threadId, messageWithAttachments(prompt, attachments), {
+          steer: true,
+          ...(attachments.length ? { attachments } : {}),
+        });
       });
     },
   };

@@ -15,9 +15,16 @@ const text = (id: string, role: string, value: string, seconds: number, blockSta
 /** Serves one snapshot per metadata read; the last one repeats. */
 function fakeApi(
   steps: { state: string; stateAt: number; messages: unknown[] }[],
-  options: { projects?: unknown[]; fail?: number; approvals?: unknown[] } = {},
+  options: {
+    projects?: unknown[];
+    fail?: number;
+    approvals?: unknown[];
+    threadProjectID?: string;
+    rejectAttachmentOnce?: boolean;
+  } = {},
 ) {
   let step = -1;
+  let attachmentRejections = 0;
   /** Only cursors this server handed out are accepted. */
   const issued = new Map<string, number>();
   const issue = (offset: number) => { const cursor = `opaque-${offset * 7}`; issued.set(cursor, offset); return cursor; };
@@ -40,7 +47,14 @@ function fakeApi(
     calls.push({ path, method: init.method!, auth: new Headers(init.headers).get('authorization'), ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
     if (failures-- > 0) return new Response('busy', { status: 503, headers: { 'retry-after': '0.01' } });
     if (init.method === 'POST') {
-      if (path === '/threads') return Response.json({ thread: { id: T } });
+      if (path === '/threads') {
+        const requestBody = init.body ? JSON.parse(String(init.body)) : undefined;
+        if (options.rejectAttachmentOnce && attachmentRejections === 0 && requestBody?.attachments?.length) {
+          attachmentRejections += 1;
+          return Response.json({ error: 'Invalid or unavailable attachment' }, { status: 400 });
+        }
+        return Response.json({ thread: { id: T } });
+      }
       if (path === `/threads/${T}/interrupt`) return new Response(null, { status: 204 });
       if (path.startsWith(`/threads/${T}/approvals/`)) return Response.json({});
       if (path === '/attachments/resumable') {
@@ -59,7 +73,12 @@ function fakeApi(
     }
     if (path.endsWith('/metadata')) step = Math.min(step + 1, steps.length - 1);
     const current = steps[Math.max(step, 0)]!;
-    const thread = { id: T, updatedAt: at(0), agentState: { state: current.state, updatedAt: at(current.stateAt) } };
+    const thread = {
+      id: T,
+      updatedAt: at(0),
+      ...(options.threadProjectID ? { projectID: options.threadProjectID } : {}),
+      agentState: { state: current.state, updatedAt: at(current.stateAt) },
+    };
     if (path.endsWith('/metadata')) return Response.json(thread);
     const cursor = searchParams.get('cursor');
     if (cursor && !issued.has(cursor)) return new Response('unknown cursor', { status: 400 });
@@ -278,6 +297,62 @@ describe('API transport', () => {
     const failing = fakeApi([], { fail: 1 });
     await expect(run(failing.api, { project: 'me/repo' })).rejects.toThrow('503');
     expect(failing.calls).toHaveLength(1);
+  });
+
+  test('uploads attachments as personal for a personal project and as workspace otherwise', async () => {
+    const imageData = Buffer.from('png-bytes').toString('base64');
+    const image = [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: imageData } }];
+    const personal = fakeApi([
+      { state: 'idle', stateAt: 14, messages: [text('u1', 'user', 'hi', 10), text('a1', 'assistant', 'seen', 12)] },
+    ], {
+      projects: [{ id: 'p1', namespace: 'me', name: 'repo', owner: { type: 'user' }, repository: { url: 'https://github.com/me/repo' } }],
+    });
+    await run(personal.api, { project: 'me/repo' }, undefined, image);
+    expect(personal.calls.filter((call) => call.path === '/attachments/resumable').map((call) => call.body.personal))
+      .toEqual([true, true]);
+
+    const workspace = fakeApi([
+      { state: 'idle', stateAt: 14, messages: [text('u1', 'user', 'hi', 10), text('a1', 'assistant', 'seen', 12)] },
+    ], {
+      projects: [{ id: 'p1', namespace: 'me', name: 'repo', owner: { type: 'workspace' }, repository: { url: 'https://github.com/me/repo' } }],
+    });
+    await run(workspace.api, { project: 'me/repo' }, undefined, image);
+    expect(workspace.calls.filter((call) => call.path === '/attachments/resumable').map((call) => call.body.personal))
+      .toEqual([undefined, undefined]);
+  });
+
+  test('uses the thread project owner when a continued turn uploads images', async () => {
+    const imageData = Buffer.from('png-bytes').toString('base64');
+    const continued = fakeApi([
+      { state: 'idle', stateAt: 13, messages: [text('mine', 'user', 'hi', 10), text('a1', 'assistant', 'done', 12)] },
+    ], {
+      threadProjectID: 'p1',
+      projects: [{ id: 'p1', owner: { type: 'user' } }],
+    });
+    const out = await run(continued.api, { continue: T }, undefined, [
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: imageData } },
+    ]);
+    expect(said(out)).toEqual(['done']);
+    expect(continued.calls.filter((call) => call.path === '/attachments/resumable').map((call) => call.body.personal))
+      .toEqual([true, true]);
+    expect(continued.calls.find((call) => call.path === `/threads/${T}/messages`)?.body).toEqual({
+      message: 'hi',
+      attachments: [{ url: 'https://files.test/image-1.png', filename: 'image-1.png' }],
+    });
+  });
+
+  test('retries attachment uploads in the other scope when the API rejects the first attachment', async () => {
+    const imageData = Buffer.from('png-bytes').toString('base64');
+    const { api, calls } = fakeApi([
+      { state: 'idle', stateAt: 14, messages: [text('u1', 'user', 'hi', 10), text('a1', 'assistant', 'seen', 12)] },
+    ], { rejectAttachmentOnce: true });
+    const out = await run(api, { project: 'me/repo' }, undefined, [
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: imageData } },
+    ]);
+    expect(said(out)).toEqual(['seen']);
+    const prepares = calls.filter((call) => call.path === '/attachments/resumable' && call.body.action === 'prepare');
+    expect(prepares.map((call) => call.body.personal)).toEqual([undefined, true]);
+    expect(calls.filter((call) => call.path === '/threads')).toHaveLength(2);
   });
 
   test('reads the upload generation from a JSON upload response body', async () => {

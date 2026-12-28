@@ -6,6 +6,7 @@ import type {
   ToolKind,
   PlanEntry,
 } from '@agentclientprotocol/sdk';
+import { randomUUID } from 'node:crypto';
 
 interface AmpContentText {
   type: 'text';
@@ -72,6 +73,9 @@ export function toAcpNotifications(
   state?: AcpConversionState,
 ): SessionNotification[] {
   const content = message.message?.content;
+  // ACP v2 requires a messageId on every content chunk. Amp's stream does not
+  // always carry one, so chunks from this message share a generated id.
+  const messageId = message.message?.id ?? `M-${randomUUID()}`;
   if (typeof content === 'string') {
     return [
       {
@@ -79,7 +83,7 @@ export function toAcpNotifications(
         update: {
           sessionUpdate: message.type === 'assistant' ? 'agent_message_chunk' : 'user_message_chunk',
           content: { type: 'text', text: content } as ContentBlock,
-          ...(message.message?.id ? { messageId: message.message.id } : {}),
+          messageId,
         },
       },
     ];
@@ -169,12 +173,10 @@ export function toAcpNotifications(
         break;
     }
     if (!update) continue;
-    const messageId = message.message?.id;
     if (
-      messageId &&
-      (update.sessionUpdate === 'user_message_chunk' ||
-        update.sessionUpdate === 'agent_message_chunk' ||
-        update.sessionUpdate === 'agent_thought_chunk')
+      update.sessionUpdate === 'user_message_chunk' ||
+      update.sessionUpdate === 'agent_message_chunk' ||
+      update.sessionUpdate === 'agent_thought_chunk'
     ) {
       output.push({ sessionId, update: { ...update, messageId } });
     } else {

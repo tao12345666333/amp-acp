@@ -2,9 +2,19 @@
 
 ## Unreleased
 
+### Added
+
+- ACP v2 bridge: `session/resume` with `replayFrom: { "type": "start" }` replays the full thread history, like v1 `session/load`.
+- ACP v2 bridge: register `session/delete` and advertise `capabilities.session.delete`.
+
 ### Fixed
 
 - Cancel running turns when the adapter exits, and wait up to 3 seconds for the Amp CLI processes to exit. On `SIGTERM`, amp-acp exited right after it signalled Amp, so a tool Amp was running, such as `sleep 120`, kept running without a parent.
+- ACP v2 bridge: a failed turn ends with `stopReason: "error"` and an `error` object instead of `refusal`, without a separate error notice. The model-rejection hint is now in that error.
+- ACP v2 bridge: `session/close` and `session/delete` send the cancelled turns' final updates before they respond.
+- ACP v2 bridge: `session/resume` rejects unsupported `replayFrom` cursors with `-32602`, and always sends a `running` or `idle` `state_update` before responding.
+- ACP v2 bridge: content chunks always carry a `messageId`; when Amp's stream or a legacy exported message omits one, the bridge generates a stable id per message so strict v2 clients such as Lody keep the chunks.
+- Resuming a session with a running or queued turn keeps the live session, so cancel and close still reach the turn.
 
 ## 0.14.0 - 2026-12-25
 

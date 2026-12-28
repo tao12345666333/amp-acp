@@ -173,6 +173,8 @@ export class AcpV2Adapter {
       .onRequest(AGENT_METHODS.session_list, ({ params }) => this.inner.listSessions(params))
       .onRequest(AGENT_METHODS.session_archive, ({ params }) => this.archiveSession(params))
       .onRequest(AGENT_METHODS.session_unarchive, ({ params }) => this.inner.unarchiveSession(params))
+      .onRequest(AGENT_METHODS.session_status, ({ params }) => this.sessionStatus(params))
+      .onRequest(AGENT_METHODS.session_options, ({ params }) => this.sessionOptions(params))
       .onRequest(AGENT_METHODS.session_set_title, ({ params }) => this.inner.setSessionTitle(params))
       .onRequest(AGENT_METHODS.session_set_config_option, ({ params }) => this.setConfigOption(params))
       .onRequest(AGENT_METHODS.session_prompt, ({ params }) => this.prompt(params))
@@ -219,6 +221,8 @@ export class AcpV2Adapter {
           delete: {},
           archive: {},
           title: {},
+          status: {},
+          options: {},
         },
       },
       authMethods: response.authMethods?.flatMap((method) => {
@@ -296,6 +300,20 @@ export class AcpV2Adapter {
   /** v2 requires the cancelled turns' final updates before the close response. */
   private async closeSession(request: v2.CloseSessionRequest): Promise<void> {
     await this.afterTurns(request.sessionId, () => this.inner.closeSession({ sessionId: request.sessionId }));
+  }
+
+  private async sessionStatus(request: v2.SessionStatusRequest): Promise<v2.SessionStatusResponse> {
+    const response = await this.inner.sessionStatus({ sessionId: request.sessionId });
+    return { status: response.status };
+  }
+
+  private async sessionOptions(request: v2.SessionOptionsRequest): Promise<v2.SessionOptionsResponse> {
+    const response = await this.inner.sessionOptions({
+      cwd: request.cwd,
+      ...(request.additionalDirectories ? { additionalDirectories: request.additionalDirectories } : {}),
+      ...(request.sessionId ? { sessionId: request.sessionId } : {}),
+    });
+    return { configOptions: toAcpV2ConfigOptions(response.configOptions ?? []) };
   }
 
   private async deleteSession(request: v2.DeleteSessionRequest): Promise<void> {

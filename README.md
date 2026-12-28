@@ -119,7 +119,7 @@ Clients that advertise `clientCapabilities.auth.terminal: true` receive a standa
 - **Conversation continuity** — Thread context is preserved across multiple prompts within a session
 - **Session resume** — `session/load` reattaches to the underlying Amp thread after amp-acp restarts, so ACP clients can reopen earlier sessions
 - **Session metadata** — each session publishes a title derived from the first prompt (client instruction and metadata wrappers are ignored, whitespace is collapsed, and the text is truncated to 60 characters) and an `updatedAt` timestamp after every turn via `session_info_update`; both are persisted with the session mapping and restored on load or resume, and a new Amp thread receives the cleaned title through `--title`
-- **Session discovery and lifecycle** — `session/list` returns persisted sessions (including new sessions that have not started an Amp thread yet; a new session that never gets a prompt is dropped on close or process exit), and can also merge existing Amp threads; while `session/delete` and `session/close` cancel active and queued work. Delete removes only amp-acp's local mapping; the Amp thread itself is retained
+- **Session discovery and lifecycle** — `session/list` returns persisted sessions (including new sessions that have not started an Amp thread yet; a new session that never gets a prompt is dropped on close or process exit), and can also merge existing Amp threads; while `session/delete` and `session/close` cancel active and queued work. Delete removes only amp-acp's local mapping; the Amp thread itself is retained. `session/status` reports `open` or `saved` without side effects, and `session/options` returns the config options a session would start with without creating or loading one
 - **Native thread lifecycle** — `session/archive`, `session/unarchive`, and `session/set_title` archive, unarchive, and rename the session's Amp thread. The older `amp-acp/thread-lifecycle` extension still works
 - **Native steering** — local CLI sessions keep the Amp process alive across cancellation and send the replacement prompt with Amp's `steer` marker instead of queuing it as ordinary input
 - **Token usage** — each `session/prompt` answers with the turn's token usage (`PromptResponse.usage`: input, output, cache reads and writes), counted from the usage Amp reports for each model response
@@ -226,7 +226,7 @@ A new Amp thread receives the derived title through `--title` (or the SDK `title
 
 ### Session discovery and lifecycle
 
-amp-acp advertises `sessionCapabilities.list`, `delete`, `close`, `resume`, `archive`, and `title`.
+amp-acp advertises `sessionCapabilities.list`, `delete`, `close`, `resume`, `archive`, `title`, `status`, and `options`.
 
 - `session/list` returns persisted sessions filtered by `cwd` when supplied, newest `updatedAt` first. A session appears as soon as it is created, before its first prompt starts an Amp thread. Results are paginated with an opaque `nextCursor`.
 - Set `AMP_ACP_LIST_AMP_THREADS=1` (or rely on `AMP_ACP_API_TOKEN_FILE`, which enables it automatically) to merge existing Amp threads into `session/list`. Amp threads created in the web app, CLI, or another ACP client then appear in clients such as T3 Code's Native sessions picker, with their title and `updatedAt`. Amp threads already mapped to an ACP session are listed once, under the ACP session. A supplied `cwd` filters CLI-listed threads by their `tree` path and API-listed threads by matching repository or project. Archived Amp threads are marked and follow the `archived` filter.
@@ -235,6 +235,8 @@ amp-acp advertises `sessionCapabilities.list`, `delete`, `close`, `resume`, `arc
 - When the adapter exits (stdin closed, `SIGINT`, or `SIGTERM`), it cancels running turns and waits up to 3 seconds for the Amp CLI processes to exit, so Amp can stop the tools it started.
 - `session/close` cancels the active turn and any queued prompts, then releases the in-memory session. The persisted mapping stays, so `session/load` can reopen it later, unless the session never received a prompt.
 - `session/delete` does the same cancellation and removes the local mapping. It does **not** delete or archive the underlying Amp thread; the thread remains available through the Amp CLI. Delete and close are idempotent, including for unknown session IDs.
+- `session/status` reports `open` for a live in-memory session and `saved` for a persisted session without loading, changing, or attaching it. An unknown session returns `-32002` with the requested `sessionId` in `data`.
+- `session/options` returns the config options a session would start with for `cwd` without creating or listing a session, sending notifications, or connecting MCP servers. With `sessionId`, it returns the options for that live or saved session without loading it; an unknown session returns `-32002`.
 
 Deleting a session also makes later `session/load` and `session/resume` calls fail with an unknown-session error until a new mapping is created.
 
@@ -248,7 +250,7 @@ These methods work on any stored session, loaded or not. An unknown session retu
 - `session/list` hides archived sessions by default. Pass `archived: "include"` or `"only"` to see them; other values return `-32602`. Every listed session carries `archived: true | false`.
 - `session/set_title` collapses whitespace and truncates to 60 characters, then returns the stored title. An empty title returns `-32602`. If the thread exists, amp-acp runs `amp threads rename <thread-id> -- <title>`. If not, it stores the title and passes it as `--title` when Amp creates the thread. A loaded session also gets a `session_info_update`.
 
-The archive state and a pending title are stored with the session mapping. The ACP v2 bridge serves the same methods and advertises `capabilities.session.archive` and `title`.
+The archive state and a pending title are stored with the session mapping. The ACP v2 bridge serves the same methods and advertises `capabilities.session.archive`, `title`, `status`, and `options`.
 
 ### Thread creation options
 
@@ -393,7 +395,7 @@ The v2 adapter keeps the existing session, model, queue, and Amp transport behav
 - `session/close` and `session/archive` cancel the session's turns, send their final updates and the idle `cancelled` state, close the Amp CLI process, and then respond.
 - `session/delete` is advertised through `capabilities.session.delete`. It works like v1 delete: it cancels turns, closes the CLI process, and removes the local mapping.
 - A failed turn ends with an idle `state_update` that has `stopReason: "error"` and an `error` object (`code`, `message`), with no separate error notice.
-- `session/list`, `session/unarchive`, `session/set_title`, and `session/set_config_option` forward to the existing implementation. Listing discovers adapter-persisted sessions, with working-directory filtering, titles, timestamps, and cursor pagination; it does not enumerate all Amp account threads.
+- `session/list`, `session/unarchive`, `session/set_title`, `session/status`, `session/options`, and `session/set_config_option` forward to the existing implementation. Listing discovers adapter-persisted sessions, with working-directory filtering, titles, timestamps, and cursor pagination, and includes existing Amp threads when `AMP_ACP_LIST_AMP_THREADS=1` or the Amp API is configured.
 
 v1 behavior is unchanged for Zed, Lody, and other clients that negotiate ACP v1. The v2 adapter is a compatibility bridge, not yet a native v2 implementation: Amp's internal queue and cancellation still drive turns, and there is no v2-native steering or persisted plan identity. The v2 bridge does not register or advertise the v1 `amp-acp/thread-lifecycle` and `amp-acp/steering` extensions. `session/prompt` still returns a `messageId` immediately.
 

@@ -48,6 +48,8 @@ export function createAgentApp(
     .onRequest(methods.agent.session.close, ({ params }) => agentInstance!.closeSession(params))
     .onRequest(methods.agent.session.archive, ({ params }) => agentInstance!.archiveSession(params))
     .onRequest(methods.agent.session.unarchive, ({ params }) => agentInstance!.unarchiveSession(params))
+    .onRequest(methods.agent.session.status, ({ params }) => agentInstance!.sessionStatus(params))
+    .onRequest(methods.agent.session.options, ({ params }) => agentInstance!.sessionOptions(params))
     .onRequest(methods.agent.session.setTitle, ({ params }) => agentInstance!.setSessionTitle(params))
     .onRequest(methods.agent.session.setMode, ({ params }) => agentInstance!.setSessionMode(params))
     .onRequest(methods.agent.session.setConfigOption, ({ params }) => agentInstance!.setSessionConfigOption(params))

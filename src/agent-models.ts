@@ -8,7 +8,11 @@ export interface AmpModel {
   modelId: string;
   /** Human-readable label shown in clients. */
   name: string;
-  /** Efforts the model accepts as `--effort`; empty when it has none, unset when unknown. */
+  /**
+   * Efforts the model accepts as `--effort`; empty when it has none, unset when unknown.
+   * Amp reports an empty list for custom-provider reasoning models whose levels are not
+   * enumerated, so an empty list with `reasoning: true` stays unknown here.
+   */
   efforts?: string[];
 }
 
@@ -35,7 +39,7 @@ interface ShowAgentOptionsModel {
   id?: unknown;
   name?: unknown;
   displayName?: unknown;
-  capabilities?: { efforts?: unknown };
+  capabilities?: { efforts?: unknown; reasoning?: unknown };
 }
 
 interface ShowAgentOptionsPayload {
@@ -80,12 +84,18 @@ function parseCatalog(output: string): AmpModel[] | null {
     if (!modelId || seen.has(modelId)) continue;
     seen.add(modelId);
     const efforts = entry.capabilities?.efforts;
+    const reasoning = entry.capabilities?.reasoning;
+    let parsedEfforts: string[] | undefined;
+    if (Array.isArray(efforts)) {
+      const values = efforts.filter((effort): effort is string => typeof effort === 'string');
+      parsedEfforts = values.length === 0 && reasoning === true ? undefined : values;
+    } else if (entry.capabilities) {
+      parsedEfforts = reasoning === true ? undefined : [];
+    }
     models.push({
       modelId,
       name: stringField(entry.displayName) || stringField(entry.name) || modelId,
-      ...(Array.isArray(efforts)
-        ? { efforts: efforts.filter((effort): effort is string => typeof effort === 'string') }
-        : entry.capabilities ? { efforts: [] } : {}),
+      ...(parsedEfforts !== undefined ? { efforts: parsedEfforts } : {}),
     });
   }
   return rawModels.length > 0 && models.length === 0 ? null : models;

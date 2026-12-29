@@ -456,7 +456,11 @@ function booleanValue(value: unknown): boolean | undefined {
 function truncateSingleLine(value: string, maxLength: number): string {
   const singleLine = value.replace(/\s+/g, ' ').trim();
   if (singleLine.length <= maxLength) return singleLine;
-  return `${singleLine.slice(0, maxLength - 1)}…`;
+  const end = maxLength - 1;
+  const last = singleLine.charCodeAt(end - 1);
+  const next = singleLine.charCodeAt(end);
+  const splitsSurrogate = last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff;
+  return `${singleLine.slice(0, end - (splitsSurrogate ? 1 : 0))}…`;
 }
 
 /**

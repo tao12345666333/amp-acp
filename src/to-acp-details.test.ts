@@ -82,6 +82,31 @@ describe('toAcpNotifications tool details', () => {
     expect(shell!.update).toMatchObject({ kind: 'execute' });
   });
 
+  it('keeps surrogate pairs intact when truncating tool details', () => {
+    const cases = [
+      { command: 'a'.repeat(118) + '😀' + 'tail', title: 'a'.repeat(118) + '…' },
+      { command: 'a'.repeat(117) + '😀' + 'tail', title: 'a'.repeat(117) + '😀…' },
+      { command: 'a'.repeat(118) + '😀', title: 'a'.repeat(118) + '😀' },
+      { command: 'a'.repeat(118) + '😀' + 'b'.repeat(10000), title: 'a'.repeat(118) + '…' },
+      { command: 'a'.repeat(121), title: 'a'.repeat(119) + '…' },
+      { command: '  hello \n world\t', title: 'hello world' },
+    ];
+
+    for (const { command, title } of cases) {
+      const [notification] = toolCall('Bash', { command });
+      expect(notification!.update).toMatchObject({ title: `Bash: ${title}` });
+    }
+  });
+
+  it('keeps numeric tool detail behavior', () => {
+    for (const value of [999999, 1000000]) {
+      const [notification] = toolCall('Other', { value });
+      expect(notification!.update).toMatchObject({ title: `Other: ${value}` });
+    }
+    const [negative] = toolCall('Other', { value: -1000000 });
+    expect(negative!.update).toMatchObject({ title: 'Other' });
+  });
+
   it('renders an edit diff for Edit', () => {
     const [notification] = toolCall('Edit', {
       path: '/tmp/app.ts',

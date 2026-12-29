@@ -117,7 +117,8 @@ describe('session title and updatedAt', () => {
         {
           type: 'text',
           text: '<runtime_info>Running as moelove/deepseek-v4-flash.</runtime_info>\n'
-            + '<pull_request_linking>Link pull requests.</pull_request_linking>',
+            + '<pull_request_linking>Link pull requests.</pull_request_linking>\n'
+            + 'Use `t3_feedback` only when the user asks you to send T3 feedback.',
         },
       ],
     });

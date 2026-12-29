@@ -120,11 +120,17 @@ function decodeSessionCursor(cursor: string): number | null {
 }
 
 const CLIENT_WRAPPER_BLOCK = /<([A-Za-z][A-Za-z0-9_-]*)\b[^>]*>[\s\S]*?<\/\1\s*>/g;
+const USER_REQUEST_BLOCK = /<user_request\b[^>]*>([\s\S]*?)<\/user_request\s*>/gi;
 const IGNORED_TITLE_TAGS = /(?:instructions|context)$|^(?:runtime_info|pull_request_linking|environment_details|system-reminder)$/i;
 
 /** Remove client instruction and metadata wrappers, keeping the user's request text. */
 function stripClientWrappers(text: string): string {
-  return text
+  const requests = [...text.matchAll(USER_REQUEST_BLOCK)].map((match) => match[1]);
+  // T3 Code wraps the user's message in <user_request> and may add instructions
+  // after the closing tag; use the wrapped request so those instructions do not
+  // leak into the derived title.
+  const source = requests.length > 0 ? requests.join(' ') : text;
+  return source
     .replace(CLIENT_WRAPPER_BLOCK, (block, tag: string) => IGNORED_TITLE_TAGS.test(tag) ? '' : block)
     .replace(/<\/?(?:user_request|user_message|message)\b[^>]*>/gi, ' ')
     .replace(/^\s*\[T3 Code:[^\]]*\]\s*/i, '');

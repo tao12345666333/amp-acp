@@ -545,6 +545,18 @@ describe('AmpAcpAgent prompt() continue option', () => {
         { currentValue: string; options: { value: string }[] } | undefined;
 
     expect(effortOption(session.configOptions)?.options.map((option) => option.value)).toEqual(['auto']);
+    // Clients such as Paseo list each model's efforts before a model is selected.
+    const models = session.configOptions?.find((option) => option.id === 'amp-model') as
+      { options: { value: string; _meta?: { reasoningEfforts: { id: string; label: string; description?: string; default?: boolean }[] } }[] } | undefined;
+    expect(models?.options.map((option) => [option.value, option._meta?.reasoningEfforts.map((effort) => effort.id)])).toEqual([
+      ['default', undefined],
+      ['anthropic/claude-opus-5-5', ['auto', 'low', 'medium', 'high', 'max']],
+      ['zhipuai/glm-5.3-flash', ['auto', 'low', 'high']],
+    ]);
+    const claudeEfforts = models?.options[1]?._meta?.reasoningEfforts;
+    expect(claudeEfforts?.[0]).toMatchObject({ id: 'auto', label: 'Auto', default: true });
+    expect(claudeEfforts?.[1]).toMatchObject({ id: 'low', label: 'Low', default: false });
+    expect(claudeEfforts?.[1]?.description).toBeString();
 
     await modelAgent.setSessionConfigOption({ sessionId: session.sessionId, configId: 'amp-model', value: 'anthropic/claude-opus-5-5' });
     const withMax = await modelAgent.setSessionConfigOption({ sessionId: session.sessionId, configId: 'reasoning-effort', value: 'max' });

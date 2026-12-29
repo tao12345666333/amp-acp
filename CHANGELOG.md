@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- Offer Amp's standard reasoning efforts for discovered models that report `reasoning: true` with an empty `efforts` list, such as custom URL provider models like `moelove/deepseek-v4-flash`, instead of limiting them to `auto`.
 - Pass `--plugin-ready-timeout` on execute-mode CLI turns (10 seconds by default, configurable with `AMP_ACP_PLUGIN_READY_TIMEOUT`, `0` disables, max 300) so Amp waits for plugins and does not skip `agent.start` / `agent.end` hooks. SDK turns use the CLI while the wait is enabled because the pinned SDK has no equivalent option.
 - Derive session titles from the user's text after stripping client instruction and context wrappers, and pass the cleaned title to Amp with `--title` when a new thread is created. Continued threads are unchanged.
 - Cancel running turns when the adapter exits, and wait up to 3 seconds for the Amp CLI processes to exit. On `SIGTERM`, amp-acp exited right after it signalled Amp, so a tool Amp was running, such as `sleep 120`, kept running without a parent.

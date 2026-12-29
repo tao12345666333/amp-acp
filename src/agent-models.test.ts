@@ -16,6 +16,8 @@ describe('parseShowAgentOptions', () => {
         },
         { id: 'openai/gpt-6-sol', name: 'gpt-6-sol', displayName: 'GPT-6 Sol' },
         { id: 'acme/no-reasoning', displayName: 'No Reasoning', capabilities: { reasoning: false } },
+        { id: 'moelove/deepseek-v4-flash', displayName: 'MoeLove DeepSeek V4 Flash', capabilities: { reasoning: true, efforts: [] } },
+        { id: 'acme/reasoning-without-efforts', displayName: 'Reasoning', capabilities: { reasoning: true } },
       ],
       tools: [{ id: 'create_file' }],
     });
@@ -23,6 +25,8 @@ describe('parseShowAgentOptions', () => {
       { modelId: 'anthropic/claude-opus-5-5', name: 'Claude Opus 5.5', efforts: ['low', 'high', 'max'] },
       { modelId: 'openai/gpt-6-sol', name: 'GPT-6 Sol' },
       { modelId: 'acme/no-reasoning', name: 'No Reasoning', efforts: [] },
+      { modelId: 'moelove/deepseek-v4-flash', name: 'MoeLove DeepSeek V4 Flash' },
+      { modelId: 'acme/reasoning-without-efforts', name: 'Reasoning' },
     ]);
   });
 

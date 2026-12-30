@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0 - 2026-12-29
 
 ### Added
 
@@ -13,12 +13,17 @@
 - ACP v2 bridge: register `session/delete` and advertise `capabilities.session.delete`.
 - Serve the ACP `session/archive`, `session/unarchive`, and `session/set_title` methods on ACP v1 and the v2 bridge, and advertise the `archive` and `title` session capabilities. Archive maps to `amp threads archive [--unarchive]`. Set title maps to `amp threads rename`, or to `--title` when Amp has not created the thread yet. On the v2 bridge, archiving a live session waits for the cancelled turn's final updates, like `session/close`.
 - `session/list` takes the `archived` filter (`exclude` by default, `include`, `only`) and reports `archived` on every session.
+- Negotiate ACP v2 automatically when a client requests protocol version 2 in `initialize`, without requiring `AMP_ACP_PROTOCOL=v2`; v1 clients keep using the v1 adapter.
 
 ### Fixed
 
 - Offer Amp's standard reasoning efforts for discovered models that report `reasoning: true` with an empty `efforts` list, such as custom URL provider models like `moelove/deepseek-v4-flash`, instead of limiting them to `auto`.
+- Upload Amp API Orb image attachments in the thread's personal or workspace scope, using the thread's project for continued threads, and retry in the other scope when Amp rejects an attachment.
 - Pass `--plugin-ready-timeout` on execute-mode CLI turns (10 seconds by default, configurable with `AMP_ACP_PLUGIN_READY_TIMEOUT`, `0` disables, max 300) so Amp waits for plugins and does not skip `agent.start` / `agent.end` hooks. SDK turns use the CLI while the wait is enabled because the pinned SDK has no equivalent option.
 - Derive session titles from the user's text after stripping client instruction and context wrappers, and pass the cleaned title to Amp with `--title` when a new thread is created. Continued threads are unchanged.
+- Ignore T3 Code instruction text that trails after its wrappers when deriving session titles.
+- Restore the thread's pinned model from exported `agentMode` or `threadModel.model` when loading an externally listed Amp thread with no saved selection.
+- Keep UTF-16 surrogate pairs intact when truncating tool call titles, so an emoji at the 120-character boundary is not split into a broken character before the ellipsis.
 - Cancel running turns when the adapter exits, and wait up to 3 seconds for the Amp CLI processes to exit. On `SIGTERM`, amp-acp exited right after it signalled Amp, so a tool Amp was running, such as `sleep 120`, kept running without a parent.
 - ACP v2 bridge: a failed turn ends with `stopReason: "error"` and an `error` object instead of `refusal`, without a separate error notice. The model-rejection hint is now in that error.
 - ACP v2 bridge: `session/close` and `session/delete` send the cancelled turns' final updates before they respond.
@@ -29,6 +34,13 @@
 ### Changed
 
 - The `amp-acp/thread/set-archived` extension still works. It now also records the archive state, so archived sessions leave the default `session/list`.
+
+### Verification
+
+- `bun run lint`
+- `bun test src/` — 359 pass, 0 fail
+- `bun run test:binary` — 33 pass, 3 skipped, 0 fail
+- T3 Code, Zed, Lody, and Paseo completed real turns against Amp CLI, including model selection and reasoning effort.
 
 ## 0.14.0 - 2026-12-25
 
